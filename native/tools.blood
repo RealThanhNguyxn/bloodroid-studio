@@ -1,6 +1,7 @@
 // Tool discovery is local-only. All downloads run in a separate Studio job.
 mod sys;
 mod json;
+mod terms;
 
 fn data(name: &str) -> &str { sys.join(sys.env("BS_DATA"), name) }
 fn session(name: &str) -> &str { sys.join(sys.env("BS_SESSION"), name) }
@@ -394,8 +395,32 @@ fn status(a: &Android, j: &str, cp: &str) -> &str {
     str_concat(result,"}")
 }
 
+// Diagnostic for existing command-line tools. Their shell launcher expands
+// -Dcom.android.sdklib.toolsdir through eval, splitting Application Support.
+fn sdk_version() -> &str {
+    let sdk = sys.env("ANDROID_HOME");
+    let java = jdk();
+    if !absolute(sdk) || empty(java) { return json.error("Missing Android SDK or JDK"); }
+    let mut cli = sys.join(sdk,"cmdline-tools/19.0");
+    if !sys.is_file(sys.join(cli,"lib/sdkmanager-classpath.jar")) {
+        cli = sys.join(sdk,"cmdline-tools/latest");
+    }
+    let mut args: Vec<&str> = Vec.new();
+    args.push(sys.join(java,"bin/java"));
+    args.push(str_concat("-Dcom.android.sdklib.toolsdir=",cli));
+    args.push("-classpath");
+    args.push(sys.join(cli,"lib/sdkmanager-classpath.jar"));
+    args.push("com.android.sdklib.tool.sdkmanager.SdkManagerCli");
+    args.push(str_concat("--sdk_root=",sdk));
+    args.push("--version");
+    let r = sys.run(&args,"","",30000,4096);
+    let answer = json.cat("{\"ok\":",truth(r.code == 0),",\"log\":");
+    json.cat(answer,json.quote(str_concat(r.out,r.err)),"}")
+}
+
 fn main() -> i32 {
     let op = args_get(1);
+    if str_eq(op,"sdk-version") { println_str(sdk_version()); return 0; }
     let a = android();
     let j = jdk();
     let cp = kotlin_classpath();
