@@ -235,6 +235,7 @@ fn kotlin_jar(index: i32) -> Package {
         "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"); }
     if index == 7 { return maven("org/jetbrains/kotlin", "kotlin-compiler-embeddable", "2.1.21", 56958642,
         "67a2e3673765f097725608cc7c843b0d8fdd94bd9af41327211361614aa57d49"); }
+    // D8 from Build Tools 34 cannot reliably parse Kotlin 2.1 metadata.
     maven("com/android/tools", "r8", "8.7.18", 17650417,
         "58366f77067207c39a17d469de7b05701d2877212a9c55201bcb0af43e59e903")
 }
@@ -259,10 +260,6 @@ fn verified(path: &str, pin: &str) -> bool {
     check.code == 0 && (starts(check.out,pin) || starts(check.out,str_concat("\\",pin)))
 }
 
-fn bundled_d8(a: &Android) -> bool {
-    executable(a.tools,"d8") && sys.is_file(sys.join(a.tools,"lib/d8.jar"))
-}
-
 // Each CLI request starts a new process. Keep the successful verification
 // stamp only in this window's private session. Exclude access time, which
 // changes as soon as a compiler or checksum tool reads a jar.
@@ -280,14 +277,13 @@ fn identity(path: &str) -> &str {
     result
 }
 
-fn kotlin_classpath(a: &Android) -> &str {
+fn kotlin_classpath() -> &str {
     let mut cp = "";
-    let count = if bundled_d8(a) { 8 } else { 9 };
     let mut stamp = "";
     let cache = session("tools.kotlin");
     let mut args = checksum_args();
     let mut i: i32 = 0;
-    while i < count {
+    while i < 9 {
         let file = kotlin_path(i);
         if !sys.is_file(file) || sys.is_link(file) { return ""; }
         let info = identity(file);
@@ -303,7 +299,7 @@ fn kotlin_classpath(a: &Android) -> &str {
     let bytes = check.out.as_bytes();
     let mut p: usize = 0;
     i = 0;
-    while i < count {
+    while i < 9 {
         if p < bytes.len() && bytes[p] == 92 { p += 1; }
         if !str_eq(json.slice(check.out,p,p+64),kotlin_jar(i).digest) { return ""; }
         while p < bytes.len() && bytes[p] != 10 { p += 1; }
@@ -343,7 +339,7 @@ fn environment(a: &Android, java: &str, cp: &str) -> &str {
     if !empty(cp) {
         result = append(result,",",field("BS_KOTLIN_CP",cp));
         result = append(result,",",field("BS_KOTLIN_STDLIB",kotlin_path(2)));
-        if !bundled_d8(a) { result = append(result,",",field("BS_R8",kotlin_path(8))); }
+        result = append(result,",",field("BS_R8",kotlin_path(8)));
     }
     if !empty(gradle) {
         result = append(result,",",field("GRADLE_USER_HOME",data("gradle-home")));
@@ -373,7 +369,7 @@ fn plan(component: &str, a: &Android, java: &str, cp: &str) -> &str {
         items = append(items,", ","Build Tools 34");
     }
     if str_eq(component,"kotlin") && empty(cp) {
-        items = append(items,", ",if bundled_d8(a) || empty(a.tools) { "Kotlin 2.1.21" } else { "Kotlin 2.1.21 and D8" });
+        items = append(items,", ","Kotlin 2.1.21 and D8 8.7.18");
     }
     if gradle && empty(gradle_dist()) { items = append(items,", ","Gradle 8.9"); }
     items
@@ -386,14 +382,19 @@ fn estimate(component: &str, a: &Android, java: &str, cp: &str) -> &str {
     if (gradle && empty(a.platform35)) || (!gradle && empty(a.jar)) { mb += 65; }
     if (gradle && empty(a.tools34)) || (!gradle && empty(a.tools)) { mb += if mac() { 77 } else { 62 }; }
     if str_eq(component,"kotlin") && empty(cp) {
-        mb += if bundled_d8(a) || empty(a.tools) { 65 } else { 82 };
+        mb += 82;
     }
     if gradle && empty(gradle_dist()) { mb += 137; }
     int_to_string(mb)
 }
 
 fn guest_running() -> bool {
-    if mac() || !sys.is_dir(data("guest")) || !sys.is_file(binary("runner")) { return false; }
+    if mac() { return false; }
+    // The guest monitor publishes its PID under tools.lock before the
+    // runner acquires the device lock and can report "starting".
+    let pid = decimal(sys.read(session("guest.pid"),16),0);
+    if pid > 1 && !sys.exists(session("guest.done")) && sys.alive(pid) { return true; }
+    if !sys.is_dir(data("guest")) || !sys.is_file(binary("runner")) { return false; }
     let mut args: Vec<&str> = Vec.new();
     args.push(binary("runner"));
     args.push("--status");
@@ -650,11 +651,10 @@ fn install_adb() -> bool {
     publish(stage("platform-tools"),data("platform-tools"))
 }
 
-fn install_kotlin(a: &Android) -> bool {
-    let count = if bundled_d8(a) { 8 } else { 9 };
+fn install_kotlin() -> bool {
     if !managed_parent(kotlin_dir()) { return false; }
     let mut i: i32 = 0;
-    while i < count {
+    while i < 9 {
         let pkg = kotlin_jar(i);
         let dest = kotlin_path(i);
         if verified(dest,pkg.digest) {
@@ -664,7 +664,7 @@ fn install_kotlin(a: &Android) -> bool {
         }
         i += 1;
     }
-    !empty(kotlin_classpath(a))
+    !empty(kotlin_classpath())
 }
 
 // Gradle needs a single SDK root. Link split existing components into our
@@ -746,7 +746,7 @@ fn install(key: &str, reviewed: bool) -> bool {
     if !install_android(&a,gradle) { return false; }
     let ready = android();
     if empty(ready.jar) || empty(ready.tools) { report("Android platform or Build Tools are incomplete."); return false; }
-    if str_eq(key,"kotlin") { return install_kotlin(&ready); }
+    if str_eq(key,"kotlin") { return install_kotlin(); }
     if gradle { return !empty(ready.gradle_sdk) && install_gradle(java); }
     true
 }
@@ -844,7 +844,7 @@ fn dispatch(op: &str, req: &str) -> &str {
     if str_eq(op,"env") || str_eq(op,"tools") {
         let a = android();
         let j = jdk();
-        let cp = kotlin_classpath(&a);
+        let cp = kotlin_classpath();
         if str_eq(op,"env") { return environment(&a,j,cp); }
         return status(&a,j,cp);
     }
