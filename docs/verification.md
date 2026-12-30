@@ -4,9 +4,9 @@ The packaged source is [dfb81d6](https://github.com/mohakchakraborty2004/bloodro
 
 ## Linux desktop and build checks
 
-The Ubuntu 24.04 amd64 package was 99,995,324 bytes (95.4 MiB), SHA-256 `08aed9a6536c274a62a8ed51cdc0d06cb6c1d935444b746a9badbfa7fb8658f3`. The extracted application occupied 279,481,199 bytes by `du -sb`. The container can vary with timestamps. A separate clean build of the same source reproduced all 11 packaged Blood executables byte for byte. The 31 application files were checked against the build and tracked sources.
+The Ubuntu 24.04 amd64 package was 99,995,324 bytes (95.4 MiB), SHA-256 `08aed9a6536c274a62a8ed51cdc0d06cb6c1d935444b746a9badbfa7fb8658f3`. The application under `/opt/bloodroid-studio` occupied 279,481,199 bytes. The whole unpacked installer payload, including the desktop entry, launcher and icon, measured 279,489,462 bytes by `du -sb`. These figures exclude Ubuntu dependencies. The container can vary with timestamps. A separate clean build of the same source reproduced all 11 packaged Blood executables byte for byte. The 31 application files were checked against the build and tracked sources.
 
-The [test suites](../tests/README.md) passed 125 checks with zero failures and zero skips. Run the standard checks with `npm test` after building. To reproduce the expanded run, supply the pinned Blood source checkout, an installed Android SDK and JDK, matching Playwright Core and Chromium, and the verified Kotlin cache and SDK command-line tools described in the test guide. Set `BS_KOTLIN_CP`, `BS_KOTLIN_STDLIB` and `BS_R8` as described in [Android builds](android-build.md). The network options fetch test dependencies from Maven Central and public license texts.
+The [test suites](../tests/README.md) passed 125 checks with zero failures and zero skips before the Studio comparison. The updated three-test benchmark suite then passed separately, including the new indexing timeline test. Run the standard checks with `npm test` after building. To reproduce the expanded run, supply the pinned Blood source checkout, an installed Android SDK and JDK, matching Playwright Core and Chromium, and the verified Kotlin cache and SDK command-line tools described in the test guide. Set `BS_KOTLIN_CP`, `BS_KOTLIN_STDLIB` and `BS_R8` as described in [Android builds](android-build.md). The network options fetch test dependencies from Maven Central and public license texts.
 
 ```sh
 BS_APK=1 BS_LIVE_TERMS=1 BS_DEPS_NETWORK=1 BS_DEPS_APK=1 \
@@ -59,4 +59,6 @@ The [Mac previews](../packaging/macos/README.md) use ad-hoc signing. No physical
 
 The editor uses lexical and structural checks. Compiler diagnostics and on-device results remain necessary. Layout preview is approximate, and the direct builder has a [defined project subset](android-build.md#how-studio-chooses-a-build).
 
-See [performance methodology](../perf/README.md) for desktop, build and analysis measurements.
+## Fresh Linux comparison
+
+The [benchmark report](../perf/README.md) and [trial data](../perf/orbit.json) cover the same Orbit sources on one VM. Three cold and three warm launches per editor gave median warm startup times of 252 ms for Bloodroid and 5,264 ms for Android Studio. External Gradle clean builds were within 1 ms of each other at about 1.02 seconds. Indexing covers different scopes. All 21 benchmark APK checks passed, including the separate direct builder trials.
