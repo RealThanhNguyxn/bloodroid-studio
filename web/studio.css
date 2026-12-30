@@ -49,7 +49,7 @@ aside{display:flex;flex-direction:column;min-height:0}
 .xml{color:#f2bc66}.java{color:#fa9275}.kt{color:#c295ff}.gradle{color:#78d4ad}
 .hint,small{color:var(--muted);font-size:12px}
 .hint{padding:10px;white-space:normal;overflow-wrap:anywhere}
-.hit span{display:grid;min-width:0;flex:1;gap:1px}
+.hit span:not(.filetype){display:grid;min-width:0;flex:1;gap:1px}
 .hit b,.hit small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:400}
 #work{flex:1;display:flex;flex-direction:column;min-width:0;background:#1e1f22}
 #tabs{background:#191b20;gap:0;height:41px;flex:none;border-bottom:1px solid var(--border)}

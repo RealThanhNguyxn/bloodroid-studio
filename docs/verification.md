@@ -1,0 +1,14 @@
+# Integration checks
+
+The Linux x86-64 integration was tested on Ubuntu 24.04. A fresh clone of the feature branch preserved executable modes and the Electron PNG icon, fetched the pinned Blood files and built both executables. The compiler, runtime source, SDK, test fixtures and npm dependencies are excluded from the packaged application.
+
+- The Python suite includes native tests, Chromium editor and preview tests, workspace authorization and conflict handling, real SDK and JVM tests, and fixture-driven Android tool tests. The GUI test created a second project, edited resources, searched unsaved changes, saved, jumped to a diagnostic and built a signed APK.
+- Six Node tests covered the host and package. A desktop smoke test checked renderer isolation, the native chooser bridge, blocked navigation, unsaved-close behavior and process cleanup. A staged Electron app built the timer project. The VM lacked Chromium sandbox support, so the disposable Xvfb test harness disabled the OS sandbox externally. The launcher keeps sandboxing enabled. See [desktop details](electron.md).
+- The Ubuntu Android 23 platform, aapt, javac, dx, zipalign and apksigner produced a 16,998-byte debug APK. Signature verification passed for v1, v2 and v3. The launcher was `com.example.orbit.MainActivity`. Gradle 8.9 with AGP 8.7.3 passed task listing, manifest processing, resource generation and signing checks. Full Gradle assembly stopped at the missing Android 35 platform.
+- The emulator launch attempt reported a missing emulator executable. There were no AVDs or connected ADB targets. Google SDK packages required license acceptance and were left uninstalled. Device installation, app execution, Logcat and Android debugging were exercised with command fixtures only. A separate live JVM test attached JDB, hit a breakpoint, inspected locals, stepped and detached.
+
+## Performance
+
+The two final optimized executables measured **47,744 bytes** for the document engine and **55,936 bytes** for the Android index. All 17 core and five index comparison fixtures matched the seed release builds. Earlier benchmark snapshots in [perf](../perf/README.md) identify their specific revisions. A packaged Linux build measured 87.0 MiB compressed and 265.3 MiB unpacked, including Electron.
+
+`python perf/workspace.py` measured 21 iterations after two warmups on Chromium 161 with a generated eight-file project, 1,963 bytes of Java and a 1440 × 900 viewport. Median and p95 were 36.0 and 37.9 ms for an input event through updated keyword markup, and 64.2 and 65.5 ms for a query change through new search results. These include the 20 ms and 60 ms delays used for small inputs, loopback requests, native work and DOM updates. They exclude physical input, screen presentation and Electron startup. Hardware and workload affect these results.

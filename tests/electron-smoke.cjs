@@ -33,9 +33,18 @@ dialog.showOpenDialog = async (...args) => {
   const file = selections.shift()
   return { canceled: !file, filePaths: file ? [file] : [] }
 }
+let prompts = 0
+dialog.showMessageBox = async (win, options) => {
+  assert.ok(win.isVisible())
+  assert.deepEqual(options.buttons, ['Keep Editing', 'Discard Changes'])
+  assert.equal(options.defaultId, 0)
+  assert.equal(options.cancelId, 0)
+  return { response: prompts++ }
+}
 dialog.showErrorBox = (title, message) => console.error(title, message)
 process.on('unhandledRejection', error => {
   console.error(error)
+  for (const window of BrowserWindow.getAllWindows()) window.destroy()
   app.quit()
 })
 
@@ -64,12 +73,24 @@ app.once('browser-window-created', async (_event, win) => {
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(new URL(web.getURL()).pathname, '/')
   assert.equal(BrowserWindow.getAllWindows().length, 1)
+  await web.executeJavaScript(`window.addEventListener('beforeunload', event => {
+    event.preventDefault()
+    event.returnValue = true
+  })`, true)
+  const prevented = once(web, 'will-prevent-unload')
+  win.close()
+  await prevented
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(prompts, 1)
+  assert.ok(win.isVisible())
+  assert.equal(await web.executeJavaScript('document.body.innerText'), 'Ready')
   passed = true
   win.close()
 })
 app.on('quit', () => {
   try {
     assert.ok(passed)
+    assert.equal(prompts, 2)
     const pid = Number(fs.readFileSync(path.join(root, 'pid')))
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
     console.log('Desktop smoke test passed')

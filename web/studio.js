@@ -66,7 +66,7 @@ function dirty(file) { return file.text !== file.saved }
 function modified() { return [...tabs.values()].filter(dirty) }
 function scheduleAnalysis(file) {
   clearTimeout(analysisTimer)
-  analysisTimer = setTimeout(() => analyze(file), 45)
+  analysisTimer = setTimeout(() => analyze(file), file.text.length < 64000 ? 20 : 90)
 }
 async function analyze(file) {
   const {text,path} = file
@@ -256,7 +256,7 @@ function drawList() {
       const {hits,skipped} = await api('search',{query:q,edits})
       if (id !== lookup) return
       list.replaceChildren(hint(hits.length+(hits.length===200?'+':'')+' matches'+(skipped?' · '+skipped+' skipped':'')),...hits.map(hit))
-    },120)
+    },project.files.length < 100 ? 60 : 150)
   }
 }
 function showSide(name, toggle = false) {

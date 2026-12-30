@@ -50,6 +50,8 @@ def analyze(path, text):
     if xml:
         try:
             ET.fromstring(data)
+        except (LookupError, ValueError) as exc:
+            diagnostics.append(dict(line=1, column=1, message=str(exc)))
         except ET.ParseError as exc:
             line, column = exc.position
             diagnostics.append(dict(line=line, column=column+1, message=str(exc)))

@@ -204,9 +204,7 @@ class Project:
                         self.debugger.close()
                     result = device_action(stage, request["serial"], **self.artifact)
                     if stage == "debug" and result["ok"]:
-                        port = int(re.findall(r"jdb -attach localhost:(\d+)", result["log"])[-1])
-                        owned = f"forward --remove tcp:{port}" in result["log"]
-                        self.debugger.attach(port, request["serial"], owned)
+                        self.debugger.attach(result["port"], request["serial"], result["owned"])
                 logs.append(result["log"])
                 if not result["ok"]:
                     break

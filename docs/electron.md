@@ -10,7 +10,7 @@ npm run build:native
 npm start -- "/absolute/path/to/Android project"
 ```
 
-Run `npm start` without a path for the native folder chooser. Canceling exits cleanly. A positional project path and `--project /path` both work. Use **Open project** in the project menu to switch folders within the running window.
+Run `npm start` without a path for the native folder chooser. Canceling exits cleanly. A positional project path and `--project /path` both work. Use **Open project** in the project menu to switch folders within the running window. If you close the window with unsaved edits, **Keep Editing** returns to the editor. **Discard Changes** closes the window without saving any modified files.
 
 ## Build a portable package
 

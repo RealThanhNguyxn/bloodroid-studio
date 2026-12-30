@@ -100,11 +100,11 @@ def _debug(adb, serial, pid):
         if len(fields) == 3 and fields[0] == serial and fields[2] == target:
             if re.fullmatch(r"tcp:[1-9][0-9]*", fields[1]):
                 port = fields[1][4:]
-                return f"Existing JDWP forward for PID {pid}. Attach with jdb -attach localhost:{port}"
+                return int(port), False, f"Existing JDWP forward for PID {pid}. Attach with jdb -attach localhost:{port}"
     port = _call(*adb, "forward", "--no-rebind", "tcp:0", target)
     if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
         raise RuntimeError(f"ADB did not return a valid JDWP port: {port}")
-    return (f"JDWP forward ready for PID {pid}. Attach with jdb -attach localhost:{port}\n"
+    return int(port), True, (f"JDWP forward ready for PID {pid}. Attach with jdb -attach localhost:{port}\n"
             f"When finished, remove with adb -s {serial} forward --remove tcp:{port}")
 
 
@@ -112,6 +112,7 @@ def device_action(action: str, serial: str, apk: str = "", package: str = "",
                   activity: str = "") -> dict:
     """Act only on the explicitly selected, connected device."""
     log = []
+    extra = {}
     try:
         if action not in ("run", "stop", "logcat", "debug"):
             raise RuntimeError("Unknown device action.")
@@ -145,14 +146,16 @@ def device_action(action: str, serial: str, apk: str = "", package: str = "",
         if action in ("debug", "logcat"):
             pid = _app_pid(adb, package)
             if action == "debug":
-                log.append(_debug(adb, serial, pid))
+                port, owned, message = _debug(adb, serial, pid)
+                extra.update(port=port, owned=owned)
+                log.append(message)
             else:
                 lines = _call(*adb, "logcat", "-d", "-t", "300", "-v", "threadtime",
                               f"--pid={pid}")
                 log.append(lines or f"No recent logs for {package} (PID {pid}).")
     except (RuntimeError, OSError, TypeError, ValueError) as exc:
         return {"ok": False, "log": "\n".join([*log, str(exc)])}
-    return {"ok": True, "log": "\n".join(log)}
+    return {"ok": True, "log": "\n".join(log), **extra}
 
 
 def _list_avds(emulator):

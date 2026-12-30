@@ -15,6 +15,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(analyze("A.java", "// ]\n /* ( */")["diagnostics"], [])
 
     def test_xml(self):
+        self.assertTrue(analyze("x.xml", '<?xml version="1.0" encoding="missing"?><x/>')["diagnostics"])
         self.assertTrue(analyze("x.xml", "<View></Other>")["diagnostics"])
         self.assertFalse(analyze("x.xml", '<View text="hello"/>')["diagnostics"])
 

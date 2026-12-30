@@ -78,6 +78,31 @@ function restrictWindow(win, address) {
   })
 }
 
+function confirmUnsavedClose(win) {
+  let prompting = false
+  win.on('close', event => {
+    if (prompting) return event.preventDefault()
+    // The editor owns dirty state. Only prompt if it actually vetoes a close.
+    win.webContents.once('will-prevent-unload', async () => {
+      if (prompting) return
+      prompting = true
+      try {
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'warning',
+          title: 'Bloodroid Studio',
+          message: 'Discard unsaved changes?',
+          detail: 'Closing will discard edits in all unsaved files.',
+          buttons: ['Keep Editing', 'Discard Changes'],
+          defaultId: 0, cancelId: 0
+        })
+        if (response === 1 && !win.isDestroyed()) win.destroy()
+      } finally {
+        prompting = false
+      }
+    })
+  })
+}
+
 async function launch() {
   // With a path on the command line the Python import and file scan can
   // overlap Chromium initialization. Only the dialog needs app readiness.
@@ -108,6 +133,7 @@ async function launch() {
     }
   })
   restrictWindow(win, address)
+  confirmUnsavedClose(win)
   win.once('ready-to-show', () => win.show())
   win.webContents.on('render-process-gone', () => fail(new Error('The editor stopped unexpectedly.')))
   try {

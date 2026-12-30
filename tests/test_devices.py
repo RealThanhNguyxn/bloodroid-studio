@@ -181,6 +181,7 @@ phone tcp:6789 jdwp:142' ;;
         result = self.run_app(action="debug")
         self.assertTrue(result["ok"], result)
         self.assertIn("jdb -attach localhost:23456", result["log"])
+        self.assertEqual((result["port"],result["owned"]), (23456, True))
         self.assertEqual(self.actions()[:3], [
             f"-s phone install -r {self.apk}",
             "-s phone shell am start -W -n app.demo/.MainActivity",
@@ -197,6 +198,7 @@ phone tcp:6789 jdwp:142' ;;
         result = self.run_app(action="debug", apk="")
         self.assertTrue(result["ok"])
         self.assertIn("jdb -attach localhost:5678", result["log"])
+        self.assertEqual((result["port"],result["owned"]), (5678, False))
         self.assertNotIn("--remove", result["log"])
         self.assertEqual(self.actions()[-1], "-s phone forward --list")
 
