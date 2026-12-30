@@ -31,9 +31,18 @@ A separate clean Ubuntu 24.04 minimal installation used APT with recommendations
 
 ![Independent setup choices in the Linux application](setup.png)
 
-## Device and platform limits
+## Android run and debug
 
 The native JSON, system and guest tests and `build/runner --self-test` passed. Fixture transports covered device selection, unauthorized and offline states, screen images and taps, Logcat filtering, debugger launch failures and cleanup of owned forwards. A real JDB session reached a breakpoint, inspected locals and stepped through a local Java process.
+
+The Linux guest worker started a real Android-x86 9.0-r2 session. Cold boot took 809 seconds with QEMU software emulation under concurrent load. The first activity launch reported an Android timeout during a System UI stall. The retry succeeded. This test used the native device worker and the [Orbit benchmark project](../perf/README.md) with its modified “Focus clock” label.
+
+- Installed and launched the signed APK. Its SHA-256 was 5e0a918b9e7593075629e648d19ff95b6cd389884cc0dd9e03c811c423957ac9.
+- Attached JDB, inspected threads, tapped Start and hit a breakpoint at MainActivity.java line 43. The stack showed the click handler. Continued execution and detached. The debugger removed its ADB forward.
+- Captured the screen through the guest's private ADB connection, observed the timer count down from 25:00 to 24:53 and read PID-filtered Logcat output.
+- Ran the app again, stopped it and verified that the app process had exited. Closing the guest left no QEMU process or private socket.
+
+![Orbit running on the Android 9 guest after a Start tap](orbit-android.png)
 
 ## Mac package checks
 
