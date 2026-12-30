@@ -91,11 +91,11 @@ export function createSetup({$,api,node,button,onChange}) {
     error()
     const actions = node('div','','actions')
     const reviewTerms = key==='adb' || state[key+'NeedsSDK']
-    const plan = state[key+'Plan']
+    const plan = state[key+'Plan'], size = state[key+'MB']
     const next = button(key==='adb'?'Fetch terms':reviewTerms?'Fetch agreements':'Download & install',proceed,'primary')
     actions.append(button('Back',back,'secondary'),next)
     review.replaceChildren(node('h3',name),node('p',description),actions)
-    if (plan) actions.before(node('p','To download: '+plan+'.','download-plan'))
+    if (plan) actions.before(node('p',plan+(size?' · up to '+size+' MB':''),'download-plan'))
     if (plan || key==='gradle') {
       actions.before(node('p','Studio verifies downloads from Google, Maven Central, GitHub or Gradle and saves them for your account.'))
     }

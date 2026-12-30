@@ -256,31 +256,61 @@ fn verified(path: &str, pin: &str) -> bool {
     let mut args = checksum_args();
     args.push(path);
     let check = sys.run(&args,"","",30000,8192);
-    check.code == 0 && starts(check.out,pin)
+    check.code == 0 && (starts(check.out,pin) || starts(check.out,str_concat("\\",pin)))
 }
 
-fn kotlin_classpath() -> &str {
+fn bundled_d8(a: &Android) -> bool {
+    executable(a.tools,"d8") && sys.is_file(sys.join(a.tools,"lib/d8.jar"))
+}
+
+// Each CLI request starts a new process. Keep the successful verification
+// stamp only in this window's private session. Exclude access time, which
+// changes as soon as a compiler or checksum tool reads a jar.
+fn identity(path: &str) -> &str {
+    let mut info = [0i64; 32];
+    if Install.lstat(sys.c(path),&mut info as *mut u8) != 0 { return ""; }
+    let platform = sys.platform();
+    let access: usize = if platform == 0 { 9 } else if platform == 1 { 3 } else { 4 };
+    let mut result = path;
+    let mut i: usize = 0;
+    while i < 15 {
+        if i != access && i != access+1 { result = json.cat(result,":",json.cat(int_to_string(info[i] as i32),"/",int_to_string((info[i] >> 32) as i32))); }
+        i += 1;
+    }
+    result
+}
+
+fn kotlin_classpath(a: &Android) -> &str {
     let mut cp = "";
+    let count = if bundled_d8(a) { 8 } else { 9 };
+    let mut stamp = "";
+    let cache = session("tools.kotlin");
     let mut args = checksum_args();
     let mut i: i32 = 0;
-    while i < 9 {
+    while i < count {
         let file = kotlin_path(i);
         if !sys.is_file(file) || sys.is_link(file) { return ""; }
+        let info = identity(file);
+        if empty(info) { return ""; }
+        stamp = json.cat(stamp,info,kotlin_jar(i).digest);
         if i != 8 { cp = append(cp,":",file); }
         args.push(file);
         i += 1;
     }
+    if absolute(cache) && !sys.is_link(cache) && str_eq(sys.read(cache,65536),stamp) { return cp; }
     let check = sys.run(&args,"","",30000,65536);
     if check.code != 0 || check.truncated { return ""; }
     let bytes = check.out.as_bytes();
     let mut p: usize = 0;
     i = 0;
-    while i < 9 {
+    while i < count {
+        if p < bytes.len() && bytes[p] == 92 { p += 1; }
         if !str_eq(json.slice(check.out,p,p+64),kotlin_jar(i).digest) { return ""; }
         while p < bytes.len() && bytes[p] != 10 { p += 1; }
         p += 1;
         i += 1;
     }
+    if absolute(cache) { sys.atomic(cache,stamp); }
     cp
 }
 
@@ -313,7 +343,7 @@ fn environment(a: &Android, java: &str, cp: &str) -> &str {
     if !empty(cp) {
         result = append(result,",",field("BS_KOTLIN_CP",cp));
         result = append(result,",",field("BS_KOTLIN_STDLIB",kotlin_path(2)));
-        result = append(result,",",field("BS_R8",kotlin_path(8)));
+        if !bundled_d8(a) { result = append(result,",",field("BS_R8",kotlin_path(8))); }
     }
     if !empty(gradle) {
         result = append(result,",",field("GRADLE_USER_HOME",data("gradle-home")));
@@ -343,10 +373,23 @@ fn plan(component: &str, a: &Android, java: &str, cp: &str) -> &str {
         items = append(items,", ","Build Tools 34");
     }
     if str_eq(component,"kotlin") && empty(cp) {
-        items = append(items,", ","Kotlin 2.1.21 and D8");
+        items = append(items,", ",if bundled_d8(a) || empty(a.tools) { "Kotlin 2.1.21" } else { "Kotlin 2.1.21 and D8" });
     }
     if gradle && empty(gradle_dist()) { items = append(items,", ","Gradle 8.9"); }
     items
+}
+
+fn estimate(component: &str, a: &Android, java: &str, cp: &str) -> &str {
+    let gradle = str_eq(component,"gradle");
+    let mut mb: i32 = 0;
+    if empty(java) { mb += if mac() { 187 } else { 210 }; }
+    if (gradle && empty(a.platform35)) || (!gradle && empty(a.jar)) { mb += 65; }
+    if (gradle && empty(a.tools34)) || (!gradle && empty(a.tools)) { mb += if mac() { 77 } else { 62 }; }
+    if str_eq(component,"kotlin") && empty(cp) {
+        mb += if bundled_d8(a) || empty(a.tools) { 65 } else { 82 };
+    }
+    if gradle && empty(gradle_dist()) { mb += 137; }
+    int_to_string(mb)
 }
 
 fn guest_running() -> bool {
@@ -392,6 +435,9 @@ fn status(a: &Android, j: &str, cp: &str) -> &str {
     result = json.cat(result,",\"javaNeedsSDK\":",truth(requires_terms("java",a)));
     result = json.cat(result,",\"kotlinNeedsSDK\":",truth(requires_terms("kotlin",a)));
     result = json.cat(result,",\"gradleNeedsSDK\":",truth(requires_terms("gradle",a)));
+    result = json.cat(result,",\"javaMB\":",estimate("java",a,j,cp));
+    result = json.cat(result,",\"kotlinMB\":",estimate("kotlin",a,j,cp));
+    result = json.cat(result,",\"gradleMB\":",estimate("gradle",a,j,cp));
     str_concat(result,"}")
 }
 
@@ -604,10 +650,11 @@ fn install_adb() -> bool {
     publish(stage("platform-tools"),data("platform-tools"))
 }
 
-fn install_kotlin() -> bool {
+fn install_kotlin(a: &Android) -> bool {
+    let count = if bundled_d8(a) { 8 } else { 9 };
     if !managed_parent(kotlin_dir()) { return false; }
     let mut i: i32 = 0;
-    while i < 9 {
+    while i < count {
         let pkg = kotlin_jar(i);
         let dest = kotlin_path(i);
         if verified(dest,pkg.digest) {
@@ -617,7 +664,7 @@ fn install_kotlin() -> bool {
         }
         i += 1;
     }
-    !empty(kotlin_classpath())
+    !empty(kotlin_classpath(a))
 }
 
 // Gradle needs a single SDK root. Link split existing components into our
@@ -699,7 +746,7 @@ fn install(key: &str, reviewed: bool) -> bool {
     if !install_android(&a,gradle) { return false; }
     let ready = android();
     if empty(ready.jar) || empty(ready.tools) { report("Android platform or Build Tools are incomplete."); return false; }
-    if str_eq(key,"kotlin") { return install_kotlin(); }
+    if str_eq(key,"kotlin") { return install_kotlin(&ready); }
     if gradle { return !empty(ready.gradle_sdk) && install_gradle(java); }
     true
 }
@@ -745,7 +792,7 @@ fn progress() -> &str {
         if fd >= 0 {
             let bytes = sys.seek(fd,0,2);
             sys.close(fd);
-            log = json.cat(log,i64_to_string(bytes/1024)," KiB received");
+            log = json.cat(log,int_to_string((bytes/1024) as i32)," KiB received");
         }
     }
     if str_eq(done,"cancelled") { log = str_concat(log,"\nCancelled."); }
@@ -797,7 +844,7 @@ fn dispatch(op: &str, req: &str) -> &str {
     if str_eq(op,"env") || str_eq(op,"tools") {
         let a = android();
         let j = jdk();
-        let cp = kotlin_classpath();
+        let cp = kotlin_classpath(&a);
         if str_eq(op,"env") { return environment(&a,j,cp); }
         return status(&a,j,cp);
     }
