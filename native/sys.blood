@@ -1,5 +1,6 @@
 // Shared POSIX support for one-shot native workers (Linux and Darwin).
 bridge "C" System {
+    fn flock(fd: i32, operation: i32) -> i32;
     fn fork() -> i32;
     fn pipe(fds: *mut i32) -> i32;
     fn fcntl(fd: i32, cmd: i32, value: i32) -> i32;
@@ -79,7 +80,7 @@ pub fn real(path: &str) -> &str { string(System.realpath(c(path), nil())) }
 
 // Darwin x86_64 exports the original 32-bit-inode ABI for the unadorned
 // readdir/stat symbols. Darwin arm64 exposes only the modern ABI.
-fn platform() -> i32 {
+pub fn platform() -> i32 {
     let mut buf = [0u8; 1280];
     if System.uname(&mut buf as *mut u8) != 0 || buf[0] != 68 { return 0; }
     if buf[1024] == 120 { return 1; }
@@ -275,7 +276,7 @@ fn close_inherited() {
     while fd < count { System.close(fd); fd += 1; }
 }
 
-fn launch(args: &Vec<&str>, dir: &str, input: i32, stdout: i32, stderr: i32) -> i32 {
+fn launch(args: &Vec<&str>, dir: &str, input: i32, stdout: i32, stderr: i32, detached: bool) -> i32 {
     if args.len() == 0 || !valid(dir) || input < 0 || stdout < 0 || stderr < 0 { return -1; }
     let program = if args[0].contains("/") { args[0] } else { which(args[0]) };
     if str_len(program) == 0 { return -1; }
@@ -292,7 +293,7 @@ fn launch(args: &Vec<&str>, dir: &str, input: i32, stdout: i32, stderr: i32) -> 
     let work = c(dir);
     let pid = System.fork();
     if pid != 0 { return pid; }
-    if System.setsid() < 0 || (str_len(dir) > 0 && System.chdir(work) != 0) ||
+    if (detached && System.setsid() < 0) || (str_len(dir) > 0 && System.chdir(work) != 0) ||
        System.dup2(input,0) < 0 || System.dup2(stdout,1) < 0 || System.dup2(stderr,2) < 0 {
         System._exit(126);
     }
@@ -307,7 +308,7 @@ pub fn start(args: &Vec<&str>, dir: &str, log: &str) -> i32 {
     let fd = System.open(c(log),output_flags(),384);
     if fd < 0 { return -1; }
     let input = System.open(c("/dev/null"),0,0);
-    let pid = launch(args,dir,input,fd,fd);
+    let pid = launch(args,dir,input,fd,fd,true);
     System.close(input);
     System.close(fd);
     pid
@@ -392,7 +393,7 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
     Output { code:code, out:view(out,a), err:view(err,b), timed_out:expired, truncated:truncated }
 }
 
-pub fn run(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32) -> Output {
+fn execute(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32, detached: bool) -> Output {
     if timeout_ms <= 0 || limit <= 0 { return failure("Invalid process limits"); }
     // A private, anonymous stdin avoids pipe deadlocks on large JSON messages.
     let tmp = System.tmpfile();
@@ -404,7 +405,7 @@ pub fn run(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32
     }
     let a = channel();
     let b = channel();
-    let pid = launch(args,dir,fd,a[1],b[1]);
+    let pid = launch(args,dir,fd,a[1],b[1],detached);
     System.close(a[1]);
     System.close(b[1]);
     System.fclose(tmp);
@@ -413,4 +414,33 @@ pub fn run(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32
     System.close(a[0]);
     System.close(b[0]);
     result
+}
+
+pub fn run(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32) -> Output {
+    execute(args,dir,input,timeout_ms,limit,true)
+}
+
+// Use in detached workers whose cancellation must reach all descendants.
+pub fn run_group(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32) -> Output {
+    execute(args,dir,input,timeout_ms,limit,false)
+}
+
+pub fn close(fd: i32) -> i32 { System.close(fd) }
+pub fn seek(fd: i32, offset: i64, whence: i32) -> i64 { System.lseek(fd,offset,whence) }
+pub fn mkstemp(pattern: *mut u8) -> i32 { System.mkstemp(pattern) }
+
+pub fn lock(path: &str, exclusive: bool, wait: bool) -> i32 {
+    if !valid(path) { return -1; }
+    // O_RDWR | O_CREAT | O_NOFOLLOW
+    let flags = if mac() { 0x302 } else { 131138 };
+    let fd = System.open(c(path),flags,384);
+    if fd < 0 { return -1; }
+    let mut mode = if exclusive { 2 } else { 1 };
+    if !wait { mode += 4; }
+    if System.flock(fd,mode) == 0 { return fd; }
+    System.close(fd);
+    -1
+}
+pub fn unlock(fd: i32) {
+    if fd >= 0 { System.flock(fd,8); System.close(fd); }
 }
