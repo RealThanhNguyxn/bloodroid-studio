@@ -107,13 +107,35 @@ fn between(s: &str, start: usize) -> usize {
     i
 }
 
+// The builder verifies the exact generated prefix. Skip only those top-level
+// blocks here, never a comment, arbitrary statement or nested dependencies.
+fn after_block(s: &str, start: usize, name: &str) -> usize {
+    if !matches(s,start,name) { return start; }
+    let n = s.as_bytes().len();
+    let mut i = between(s,start+name.as_bytes().len());
+    if byte(s,i) != 123 { return n; }
+    let mut depth: usize = 1;
+    i += 1;
+    while i < n {
+        let c = byte(s,i);
+        if c == 47 || c == 92 || c == 36 || matches(s,i,"dependencies") { return n; }
+        if c == 123 { depth += 1; }
+        if c == 125 {
+            depth -= 1;
+            if depth == 0 { return between(s,i+1); }
+        }
+        i += 1;
+    }
+    n
+}
+
 // The only supported suffix is a single, complete dependencies block.
 fn declarations(s: &str, queue: &mut Vec<&str>, kotlin: bool) -> bool {
     let n = s.as_bytes().len();
     if n >= 65536 || seek(s,0,0) != n { return false; }
-    let mut i: usize = 0;
-    while i < n && !matches(s,i,"dependencies") { i += 1; }
-    if i == n || (i > 0 && !space(byte(s,i-1)) && byte(s,i-1) != 125) { return false; }
+    let plugins = after_block(s,between(s,0),"plugins");
+    let mut i = after_block(s,plugins,"android");
+    if !matches(s,i,"dependencies") { return false; }
     i = between(s,i+12);
     if byte(s,i) != 123 { return false; }
     i = between(s,i+1);
@@ -561,7 +583,11 @@ fn resolve() -> &str {
 }
 
 fn main() -> i32 {
-    if !str_eq(args_get(1),"resolve") { println_str(fallback("expected resolve")); return 0; }
+    let request = trim(json.read());
+    if !str_eq(args_get(1),"resolve") || !json.valid(request) || !request.starts_with("{") {
+        println_str(fallback("expected resolve with a JSON object"));
+        return 0;
+    }
     println_str(resolve());
     0
 }
