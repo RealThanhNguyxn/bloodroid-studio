@@ -31,7 +31,7 @@ fn call(name: &str, operation: &str, req: &str) -> &str {
     argv.push(sys.join(sys.env("BS_BIN"), name));
     argv.push(operation);
     let seconds = if str_eq(operation, "build") { 720 }
-        else if str_eq(operation, "execute") { 470 } else { 110 };
+        else if str_eq(operation, "execute") { 660 } else { 110 };
     let result = sys.run_group(&argv, sys.env("BS_APP"), req, seconds * 1000, 33554432);
     if result.timed_out { return json.error(str_concat(name, " timed out")); }
     if result.truncated { return json.error(str_concat(name, " response too large")); }
