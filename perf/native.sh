@@ -28,7 +28,7 @@ if [ ! -f "$rt/lib.blood" ] || ! command -v llvm-link-18 >/dev/null ||
     "$seed" build "$2" --release --no-cache --build-dir "$tmp" -o "$tmp/program.ll"
 else
     # Share the runtime across all standalone programs. Publish only complete bitcode.
-    sha256sum "$seed" "$rt"/*.blood "$here/runtime.awk" "$here/builtins.ll" > "$tmp/inputs"
+    sha256sum "$seed" "$rt"/*.blood "$here/runtime.awk" "$here/ffi.awk" "$here/builtins.ll" > "$tmp/inputs"
     key=$(sha256sum "$tmp/inputs" | cut -d' ' -f1)
     runtime="$dir/.runtime-$key.bc"
     if [ ! -f "$runtime" ]; then
@@ -38,15 +38,15 @@ else
             cat "$tmp/seed.log" >&2
             exit 1
         fi
-        awk -f "$here/runtime.awk" "$tmp/lib.ll" "$tmp/lib.ll" > "$tmp/runtime.ll"
+        awk -f "$here/runtime.awk" "$tmp/lib.ll" "$tmp/lib.ll" > "$tmp/normalized.ll"
+        awk -f "$here/ffi.awk" "$tmp/normalized.ll" > "$tmp/runtime.ll"
         opt-18 -strip-debug "$tmp/runtime.ll" -o "$tmp/clean.bc"
         llvm-link-18 "$tmp/clean.bc" "$here/builtins.ll" -o "$tmp/runtime.bc"
         mv "$tmp/runtime.bc" "$runtime"
     fi
 
     "$seed" build "$2" --no-cache --build-dir "$tmp" --emit llvm-ir -o "$tmp/raw.ll"
-    # Multiple modules may import the same C function. Keep signature conflicts fatal.
-    awk '!/^declare / || !seen[$0]++' "$tmp/raw.ll" > "$tmp/app.ll"
+    awk -f "$here/ffi.awk" "$tmp/raw.ll" > "$tmp/app.ll"
     # Both modules define bootstrap stubs. Localize them before combining IR.
     opt-18 -strip-debug -passes='internalize,globaldce' -internalize-public-api-list=main \
         "$tmp/app.ll" -o "$tmp/app.bc"
