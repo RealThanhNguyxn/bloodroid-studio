@@ -19,6 +19,8 @@ fn fixture(mode: &str) -> i32 {
             sys.write_fd(1,buf);
             sys.write_fd(2,buf);
         }
+        sys.write_fd(1,"END\n");
+        sys.write_fd(2,"error detail");
         return 0;
     }
     if str_eq(mode,"--sleep") {
@@ -69,6 +71,10 @@ fn children(exe: &str) -> bool {
     let large = sys.run(&flood,"","",5000,12345);
     if large.code != 0 || !large.truncated || str_len(large.err) != 12345 ||
        str_len(large.out) != 12345 { return false; }
+    let tail = sys.run_tail(&flood,"","",5000,65536);
+    if tail.code != 0 || !tail.truncated || !tail.out.ends_with("xEND\n") ||
+       !tail.err.ends_with("xerror detail") || str_len(tail.err) != 65536 ||
+       str_len(tail.out) != 65536 || large.out.ends_with("END\n") { return false; }
     let mut nap: Vec<&str> = Vec.new();
     nap.push(exe);
     nap.push("--sleep");
