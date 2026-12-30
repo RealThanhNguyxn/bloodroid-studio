@@ -99,7 +99,7 @@ fn gradle(root: &str, output: &str, reason: &str) -> &str {
         return apk.fail(json.cat("Gradle exited with ",int_to_string(result.code),str_concat("\n",log)));
     }
     if linked(output, root) { return apk.fail("Refusing symlink in Gradle output"); }
-    apk.verify(output, output, str_concat("Gradle :app:assembleDebug\n",log))
+    apk.verify(output, str_concat("Gradle :app:assembleDebug\n",log))
 }
 
 fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -> &str {
@@ -150,9 +150,22 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -
     let pack_error = apk.pack(work);
     if str_len(pack_error) > 0 { return apk.fail(pack_error); }
     let status = if hit { "DEX cache hit. " } else { "Direct Android build. " };
-    let result = apk.verify(sys.join(work,"signed.apk"), output, str_concat(status,"Signed and verified debug APK."));
-    build_cache.save(&state,key,work,result);
-    result
+    let staged = sys.join(work,"signed.apk");
+    let result = apk.verify(staged, str_concat(status,"Signed and verified debug APK."));
+    if !json.boolval(result,"ok") { return result; }
+    if str_len(state.all) > 0 {
+        let mut current: Vec<&str> = Vec.new();
+        if !apk.gather(src, "", &mut current, 0) ||
+           !str_eq(state.all, build_cache.snapshot(&current, &*libs, kt.len() > 0).all) {
+            return apk.fail("Build inputs changed during compilation. Build again.");
+        }
+    }
+    let digest = build_cache.content(staged);
+    if linked(output,sys.env("BS_PROJECT")) || !sys.rename(staged,output) {
+        return apk.fail("Cannot publish debug APK");
+    }
+    build_cache.save(&state,key,work,result,digest);
+    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"))
 }
 
 // A single trailing declarations block may extend the generated script.

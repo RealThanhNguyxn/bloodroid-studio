@@ -19,7 +19,7 @@ fn hash(data: &str) -> &str {
     digest(&args, data)
 }
 
-fn content(path: &str) -> &str {
+pub fn content(path: &str) -> &str {
     if !sys.is_file(path) || sys.is_link(path) { return ""; }
     let mut args = checksum();
     args.push(path);
@@ -38,7 +38,7 @@ fn tools(files: &mut Vec<&str>, kotlin: bool) {
     files.push(sys.which("java"));
     files.push(sys.which("javac"));
     optional(files, sys.join(sys.env("JAVA_HOME"), "release"));
-    let dir = sys.parent(apk.tool("apksigner"));
+    let dir = sys.parent(sys.real(apk.tool("apksigner")));
     optional(files, sys.join(dir, "apksigner.jar"));
     optional(files, sys.join(dir, "lib/apksigner.jar"));
     optional(files, apk.tool("d8"));
@@ -73,6 +73,7 @@ pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
     let root = sys.env("BS_PROJECT");
     if !data.starts_with("/") { return disabled(); }
     let mut files = checksum();
+    let options = files.len();
     tools(&mut files, kotlin);
     apk.extend(&mut files, libs);
     optional(&mut files, sys.join(root, "settings.gradle"));
@@ -83,7 +84,7 @@ pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
         if path.ends_with(".java") || path.ends_with(".kt") { files.push(path); }
         i += 1;
     }
-    let code_count = files.len() - checksum().len();
+    let code_count = files.len() - options;
     files.push(apk.key_path());
     apk.extend(&mut files, inputs);
     // One batch. A failed, oversized or truncated digest list disables reuse.
@@ -100,9 +101,10 @@ pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
     let key = hash(root);
     if str_len(key) == 0 || sys.is_link(folder) || !sys.mkdirs(folder) { return disabled(); }
     let file = sys.join(folder, str_concat(key, ".json"));
-    let record = sys.read(file, 8192);
-    let code = str_concat("direct-v1\n",sys.slice(list.out,0,cut));
-    let all = hash(str_concat("direct-v1\n",list.out));
+    let raw_record = sys.read(file, 8192);
+    let record = if json.valid(raw_record) { raw_record } else { "" };
+    let code = str_concat("direct-v2\n",sys.slice(list.out,0,cut));
+    let all = hash(str_concat("direct-v2\n",list.out));
     State { file:file, record:record, all:all, code:code, dex:sys.join(root,"app/build/bloodroid.dex") }
 }
 
@@ -139,7 +141,7 @@ pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
     false
 }
 
-pub fn save(state: &State, key: &str, work: &str, result: &str) {
+pub fn save(state: &State, key: &str, work: &str, result: &str, signed_hash: &str) {
     if str_len(state.all) == 0 || !json.boolval(result,"ok") { return; }
     let mut dex = "";
     let staged = sys.join(work,"classes.dex");
@@ -150,7 +152,7 @@ pub fn save(state: &State, key: &str, work: &str, result: &str) {
     let mut record = String.new();
     record.push_str(json.cat("{\"inputs\":",json.quote(state.all),",\"code\":"));
     record.push_str(json.cat(json.quote(key),",\"dex\":",json.quote(dex)));
-    record.push_str(json.cat(",\"apk\":",json.quote(content(json.get(result,"apk"))),",\"package\":"));
+    record.push_str(json.cat(",\"apk\":",json.quote(signed_hash),",\"package\":"));
     record.push_str(json.cat(json.field(result,"package"),",\"activity\":",json.field(result,"activity")));
     record.push_str("}");
     sys.atomic(state.file,record.as_str());

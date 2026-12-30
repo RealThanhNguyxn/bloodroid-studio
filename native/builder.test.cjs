@@ -192,3 +192,20 @@ test('custom app behavior requires Gradle and Kotlin is never downloaded by the 
   fs.appendFileSync(path.join(root, 'app/build.gradle'), '\nandroid { productFlavors { demo {} } }\n')
   assert.match(build().log, /Gradle/)
 })
+
+test('an edit during compilation cannot publish a stale artifact', {skip: !hasSdk}, t => {
+  const {create, build, root, env} = fixture(t)
+  create()
+  const javac = env.PATH.split(path.delimiter).map(p => path.join(p, 'javac')).find(p => fs.existsSync(p))
+  const strings = path.join(root, 'app/src/main/res/values/strings.xml')
+  fs.writeFileSync(path.join(env.HOME, 'javac'), '#!' + process.execPath + '\n' +
+    'require("node:fs").appendFileSync(' + JSON.stringify(strings) + ', "\\n")\n' +
+    'require("node:child_process").execFileSync(' + JSON.stringify(javac) +
+    ', process.argv.slice(2), {stdio:"inherit"})\n', {mode: 0o700})
+  env.PATH = env.HOME + path.delimiter + env.PATH
+  const result = build()
+  assert.equal(result.ok, false)
+  assert.match(result.log, /inputs changed/)
+  assert.equal(result.apk, '')
+  assert.equal(fs.existsSync(path.join(root, 'app/build/outputs/apk/debug/app-debug.apk')), false)
+})

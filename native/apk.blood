@@ -73,7 +73,7 @@ pub fn java(classpath: &str, entry: &str) -> Vec<&str> {
 }
 
 fn signer(verb: &str) -> Vec<&str> {
-    let path = tool("apksigner");
+    let path = sys.real(tool("apksigner"));
     let mut jar = sys.join(sys.parent(path), "lib/apksigner.jar");
     if !sys.is_file(jar) { jar = sys.join(sys.parent(path), "apksigner.jar"); }
     let mut args = command(path);
@@ -130,7 +130,7 @@ pub fn gather(dir: &str, suffix: &str, files: &mut Vec<&str>, depth: i32) -> boo
 
 pub fn resources(src: &str, work: &str, id: &str) -> &str {
     let raw_xml = sys.read(sys.join(src, "AndroidManifest.xml"), 1048576);
-    if !raw_xml.contains("<manifest") { return "Invalid AndroidManifest.xml"; }
+    if !raw_xml.contains("<manifest") { return "Invalid AndroidManifest.xml at line 1. Expected <manifest>"; }
     let mut xml = raw_xml;
     if !xml.contains("package=") {
         let attr = json.cat("<manifest package=\"", id, "\"");
@@ -185,7 +185,7 @@ pub fn compile(work: &str, sources: &Vec<&str>, kt: &Vec<&str>, libs: &mut Vec<&
 pub fn dex(work: &str, libs: &mut Vec<&str>) -> &str {
     let d8 = tool("d8");
     let mut r8 = sys.env("BS_R8");
-    if str_len(d8) > 0 {
+    if str_len(r8) == 0 && str_len(d8) > 0 {
         let jar = sys.join(sys.parent(d8), "lib/d8.jar");
         if sys.is_file(jar) { r8 = jar; }
     }
@@ -246,7 +246,7 @@ pub fn success(log: &str, path: &str, id: &str, activity: &str) -> &str {
     json.cat(head, data, json.cat(",\"activity\":", json.quote(activity), "}"))
 }
 
-pub fn verify(input: &str, output: &str, log: &str) -> &str {
+pub fn verify(input: &str, log: &str) -> &str {
     if !sys.is_file(input) || sys.is_link(input) { return fail("Missing debug APK"); }
     let dir = sys.parent(input);
     let mut check = signer("verify");
@@ -259,6 +259,5 @@ pub fn verify(input: &str, output: &str, log: &str) -> &str {
     let id = between(result.out, "package: name='", "'");
     let activity = between(result.out, "\nlaunchable-activity: name='", "'");
     if result.code != 0 || str_len(id) == 0 { return fail("Cannot read APK package name"); }
-    if !str_eq(input, output) && !sys.rename(input, output) { return fail("Cannot publish debug APK"); }
-    success(log, output, id, activity)
+    success(log, input, id, activity)
 }
