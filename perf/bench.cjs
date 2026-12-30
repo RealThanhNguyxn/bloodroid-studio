@@ -21,7 +21,8 @@ const cases = [
   ['error', 'analyze', {path:'bad.xml', text:'<View>\n  😀</Other>'}, r => r.diagnostics.length > 0],
   ['search', 'search', {query:'mainactivity', edits:{}}, r => r.hits.length === 56 && !r.skipped],
   ['edits', 'search', {query:'😀', edits:{'Main.java':'é😀'}}, r => r.hits.length === 1 && r.hits[0].column === 2],
-  ['index', 'index', {}, r => r.symbols.length >= 128 && Array.isArray(r.diagnostics)]
+  ['index', 'index', {}, r => r.symbols.length >= 128 && Array.isArray(r.diagnostics)],
+  ['cachedIndex', 'index', {}, r => r.symbols.length >= 128 && Array.isArray(r.diagnostics)]
 ]
 
 function fixture(root) {
@@ -37,9 +38,9 @@ function fixture(root) {
 function bench(scratch, files, rounds) {
   const root = path.join(scratch, 'Project')
   fixture(root)
-  const tools = files.map(file => {
+  const tools = files.map((file,i) => {
     const exe = path.resolve(file)
-    return {exe, env:workerEnv(exe,root,scratch), bytes:fs.statSync(exe).size, workloads:{}}
+    return {exe, env:workerEnv(exe,root,path.join(scratch,String(i))), bytes:fs.statSync(exe).size, workloads:{}}
   })
   for (const [label, op, request, valid] of cases) {
     const input = Buffer.from(JSON.stringify(request))
@@ -49,6 +50,10 @@ function bench(scratch, files, rounds) {
       for (let j = 0; j < tools.length; ++j) {
         const i = (j + round + 3) % tools.length
         const {exe, env} = tools[i]
+        if (label === 'index') {
+          fs.rmSync(env.BS_SESSION,{recursive:true,force:true})
+          fs.mkdirSync(env.BS_SESSION,{mode:0o700})
+        }
         const {output, seconds} = run(exe, [op], {env, input, cwd:env.BS_APP})
         if (!reference) {
           const result = JSON.parse(output)

@@ -40,6 +40,7 @@ function builds(project, direct) {
   const edited = original.replace('Focus timer','Focus clock')
   assert.ok(edited !== original && !original.includes('Focus clock'))
   const apk = join(project,'app/build/outputs/apk/debug/app-debug.apk')
+  if (!direct) assert.ok(fs.readFileSync(join(project,"app/build.gradle")).equals(fs.readFileSync(join(__dirname,"orbit.gradle"))))
   const records = {}
   try {
     for (const stage of direct ? ['clean','edit','hit'] : ['clean','edit']) {
@@ -79,6 +80,7 @@ if (require.main === module) {
   const dir = fs.mkdtempSync(join(tmpdir(),'direct-'))
   try {
     const project = copyOrbit(source,dir,false)
+    assert.equal(sourceHash(project),require("./orbit.json").sourceHash,"Different Orbit source")
     const env = workerEnv(exe,project,dir)
     const trials = Array.from({length:count},() => builds(project,{exe,env}))
     const seconds = Object.fromEntries(['clean','edit','hit'].map(stage =>
