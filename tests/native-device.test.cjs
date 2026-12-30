@@ -271,3 +271,46 @@ test('live JDK debugger sees a breakpoint, locals and step through separate work
     call('close')
   }
 })
+
+test('router refresh finds newly added standalone Mac ADB and an emulator in another SDK',t=>{
+  if (!['router','guest','tools'].every(name=>fs.existsSync(path.join(bin,name))))return t.skip('Additional integration workers required')
+  const {join,env,events}=fixture(t)
+  env.BS_OS='mac'
+  env.BS_ARCH='arm64'
+  env.BS_APP=path.resolve(__dirname,'..')
+  env.BS_DATA=join('Library/Application Support/bloodroid-studio')
+  env.PATH=join('Finder')
+  fs.mkdirSync(env.BS_DATA,{recursive:true})
+  fs.mkdirSync(env.PATH)
+  delete env.BS_ADB
+  delete env.BS_EMULATOR
+  function inventory(){
+    const r=spawnSync(path.join(bin,'router'),['devices'],{env,input:'{}',encoding:'utf8',timeout:10000})
+    assert.ifError(r.error)
+    assert.equal(r.status,0,r.stderr)
+    const data=JSON.parse(r.stdout)
+    assert.ifError(data.error)
+    return data
+  }
+  // Some Macs already have globally installed Homebrew Platform Tools.
+  // Inspect the resolver without invoking any pre-existing ADB installation.
+  const tools=spawnSync(path.join(bin,'tools'),['env'],{env,input:'{}',encoding:'utf8',timeout:5000})
+  assert.equal(tools.status,0,tools.stderr)
+  if (!JSON.parse(tools.stdout).BS_ADB) assert.equal(inventory().adbPath,null)
+  assert.equal(events().length,0)
+  const installed=path.join(env.BS_DATA,'platform-tools/adb')
+  const emulator=join('Library/Android/sdk/emulator/emulator')
+  fs.mkdirSync(path.dirname(installed))
+  fs.mkdirSync(path.dirname(emulator),{recursive:true})
+  fs.renameSync(join('adb'),installed)
+  fs.renameSync(join('emulator'),emulator)
+  for (const state of ['unauthorized','device','offline']){
+    env.PHONES='ABC '+state+' usb:120 model:Test_Phone transport_id:4'
+    const current=inventory()
+    assert.equal(current.adbPath,installed)
+    assert.deepEqual(current.avds,['Phone_API_35'])
+    assert.deepEqual(current.devices,[{serial:'ABC',state,model:'Test_Phone'}])
+    assert.deepEqual(current.errors,[])
+  }
+  assert.ok(events().every(row=>row.args.join(' ')==='devices -l'))
+})
