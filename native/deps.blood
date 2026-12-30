@@ -1,3 +1,6 @@
+mod sys;
+mod json;
+
 // Internal helper for the trusted, generated single-app build. The builder
 // checks the script prefix and settings. Never evaluate project or POM code.
 fn byte(s: &str, i: usize) -> i32 {
@@ -5,15 +8,9 @@ fn byte(s: &str, i: usize) -> i32 {
     s.as_bytes()[i] as i32
 }
 
-// Borrow a byte range from the request-lifetime source buffer.
-fn part(s: &str, start: usize, end: usize) -> &str {
-    if end <= start || end > s.as_bytes().len() { return ""; }
-    let pair = [@unsafe { (s as *const u8) as usize } + start, end - start];
-    @unsafe { *(&pair as *const &str) }
-}
 
 fn matches(s: &str, i: usize, word: &str) -> bool {
-    str_eq(part(s, i, i + word.as_bytes().len()), word)
+    str_eq(json.slice(s, i, i + word.as_bytes().len()), word)
 }
 
 fn seek(s: &str, start: usize, c: i32) -> usize {
@@ -29,7 +26,7 @@ fn trim(s: &str) -> &str {
     let mut end = s.as_bytes().len();
     while space(byte(s,i)) { i += 1; }
     while end > i && space(byte(s,end-1)) { end -= 1; }
-    part(s,i,end)
+    json.slice(s,i,end)
 }
 
 fn digit(c: i32) -> bool { c >= 48 && c <= 57 }
@@ -69,7 +66,7 @@ fn version(s: &str) -> bool {
 }
 
 fn ga(s: &str) -> &str {
-    part(s,0,seek(s,seek(s,0,58)+1,58))
+    json.slice(s,0,seek(s,seek(s,0,58)+1,58))
 }
 
 fn pinned(s: &str) -> bool {
@@ -77,7 +74,7 @@ fn pinned(s: &str) -> bool {
     if n > 180 { return false; }
     let a = seek(s,0,58);
     let b = seek(s,a+1,58);
-    component(part(s,0,a)) && component(part(s,a+1,b)) && version(part(s,b+1,n))
+    component(json.slice(s,0,a)) && component(json.slice(s,a+1,b)) && version(json.slice(s,b+1,n))
 }
 
 // Maintain insertion order, deduplicate diamonds and refuse any version
@@ -129,7 +126,7 @@ fn declarations(s: &str, queue: &mut Vec<&str>, kotlin: bool) -> bool {
         let quote = byte(s,i);
         if quote != 34 && (quote != 39 || kotlin) { return false; }
         let end = seek(s,i+1,quote);
-        if end == n || !enqueue(queue,part(s,i+1,end)) { return false; }
+        if end == n || !enqueue(queue,json.slice(s,i+1,end)) { return false; }
         i = blanks(s,end+1);
         if wrapped {
             if byte(s,i) != 41 { return false; }
@@ -140,4 +137,166 @@ fn declarations(s: &str, queue: &mut Vec<&str>, kotlin: bool) -> bool {
         i = between(s,i);
     }
     between(s,i+1) == n
+}
+
+// Small non-expanding POM subset. Index elements in preorder and jump past
+// whole subtrees (in particular plugins and their own dependency lists).
+struct Element {
+    tag: &str,
+    start: usize,
+    body: &str,
+    next: usize,
+}
+
+fn xml(s: &str, nodes: &mut Vec<Element>) -> bool {
+    let n = s.as_bytes().len();
+    if n >= 524288 || seek(s,0,0) != n || s.contains("published-with-gradle-metadata") { return false; }
+    let mut stack: Vec<usize> = Vec.new();
+    let mut depth: usize = 0;
+    let mut i: usize = 0;
+    while i < n {
+        let open = seek(s,i,60);
+        if depth == 0 && str_len(trim(json.slice(s,i,open))) != 0 { return false; }
+        if open == n { break; }
+        if matches(s,open,"<!--") {
+            i = open+4;
+            while i < n && !matches(s,i,"--") { i += 1; }
+            if byte(s,i+2) != 62 { return false; }
+            i += 3;
+            continue;
+        }
+        let end = seek(s,open,62);
+        if end == n { return false; }
+        i = end+1;
+        if open == 0 && matches(s,open,"<?xml ") && byte(s,end-1) == 63 { continue; }
+        let closing = byte(s,open+1) == 47;
+        let empty = byte(s,end-1) == 47;
+        let mut start = open+1;
+        if closing { start += 1; }
+        let mut stop = start;
+        while alnum(byte(s,stop)) || byte(s,stop) == 46 || byte(s,stop) == 45 || byte(s,stop) == 95 { stop += 1; }
+        if stop == start { return false; } // Includes DOCTYPE, CDATA and processing instructions.
+        let tag = json.slice(s,start,stop);
+        let mut limit = end;
+        if empty { limit -= 1; }
+        let attrs = trim(json.slice(s,stop,limit));
+        if str_len(attrs) > 0 {
+            if !space(byte(s,stop)) || attrs.contains("<") || (depth > 0 && attrs.contains("xmlns")) { return false; }
+        }
+        if closing {
+            if depth == 0 || empty || str_len(attrs) > 0 { return false; }
+            depth -= 1;
+            let index = stack[depth];
+            let pos = nodes[index].start;
+            if !str_eq(nodes[index].tag,tag) { return false; }
+            let next = nodes.len();
+            nodes[index] = Element { tag: tag, start: pos, body: trim(json.slice(s,pos,open)), next: next };
+        } else {
+            if depth == 0 && (nodes.len() > 0 || !str_eq(tag,"project")) { return false; }
+            if depth >= 64 || nodes.len() >= 8192 { return false; }
+            let index = nodes.len();
+            nodes.push(Element { tag: tag, start: i, body: "", next: index+1 });
+            if !empty {
+                if depth == stack.len() { stack.push(index); }
+                else { stack[depth] = index; }
+                depth += 1;
+            }
+        }
+    }
+    depth == 0 && nodes.len() > 0
+}
+
+// Absent is len; duplicate is len+1. Both are distinct from an empty tag.
+fn child(nodes: &Vec<Element>, parent: usize, name: &str) -> usize {
+    if parent >= nodes.len() { return parent; }
+    let mut found = nodes.len();
+    let mut i = parent+1;
+    while i < nodes[parent].next {
+        if str_eq(nodes[i].tag,name) {
+            if found < nodes.len() { return nodes.len()+1; }
+            found = i;
+        }
+        i = nodes[i].next;
+    }
+    found
+}
+
+fn field(nodes: &Vec<Element>, parent: usize, name: &str) -> &str {
+    let i = child(nodes,parent,name);
+    if i == nodes.len() { return ""; }
+    if i > nodes.len() || i+1 != nodes[i].next || str_len(nodes[i].body) == 0 { return "!"; }
+    nodes[i].body
+}
+
+fn gav(group: &str, artifact: &str, ver: &str) -> &str {
+    json.cat(json.cat(group,":",artifact),":",ver)
+}
+
+fn dependencies(nodes: &Vec<Element>, root: usize, queue: &mut Vec<&str>, allow: bool) -> bool {
+    let deps = child(nodes,root,"dependencies");
+    if deps == nodes.len() { return true; }
+    if deps > nodes.len() { return false; }
+    let mut i = deps+1;
+    while i < nodes[deps].next {
+        let dep = i;
+        i = nodes[dep].next;
+        if !str_eq(nodes[dep].tag,"dependency") { return false; }
+        let scope = field(nodes,dep,"scope");
+        let optional = field(nodes,dep,"optional");
+        if str_eq(scope,"test") || str_eq(scope,"provided") || str_eq(optional,"true") { continue; }
+        if !allow || (str_len(scope) > 0 && !str_eq(scope,"compile")) { return false; }
+        if str_len(optional) > 0 && !str_eq(optional,"false") { return false; }
+        let kind = field(nodes,dep,"type");
+        if str_len(kind) > 0 && !str_eq(kind,"jar") { return false; }
+        if child(nodes,dep,"classifier") != nodes.len() || child(nodes,dep,"exclusions") != nodes.len() || child(nodes,dep,"systemPath") != nodes.len() { return false; }
+        let coord = gav(field(nodes,dep,"groupId"),field(nodes,dep,"artifactId"),field(nodes,dep,"version"));
+        if !enqueue(queue,coord) { return false; }
+    }
+    true
+}
+
+// Return the pinned parent for separate verification, "" at the root,
+// or a reason prefixed with ! for the Gradle fallback.
+fn model(s: &str, expected: &str, parent: bool, queue: &mut Vec<&str>) -> &str {
+    let mut nodes: Vec<Element> = Vec.new();
+    if !xml(s,&mut nodes) || !str_eq(field(&nodes,0,"modelVersion"),"4.0.0") {
+        return "!unsupported POM or Gradle module metadata";
+    }
+    let kind = field(&nodes,0,"packaging");
+    if parent {
+        if !str_eq(kind,"pom") { return "!expected a parent POM"; }
+    } else if str_len(kind) > 0 && !str_eq(kind,"jar") { return "!non-JAR packaging"; }
+
+    let mut group = field(&nodes,0,"groupId");
+    let mut ver = field(&nodes,0,"version");
+    let mut ancestor: &str = "";
+    let p = child(&nodes,0,"parent");
+    if p != nodes.len() {
+        let pg = field(&nodes,p,"groupId");
+        let pv = field(&nodes,p,"version");
+        ancestor = gav(pg,field(&nodes,p,"artifactId"),pv);
+        if !pinned(ancestor) { return "!unsupported parent coordinate"; }
+        if str_len(group) == 0 { group = pg; }
+        if str_len(ver) == 0 { ver = pv; }
+    }
+    if !str_eq(expected,gav(group,field(&nodes,0,"artifactId"),ver)) { return "!POM coordinate mismatch"; }
+    let dist = child(&nodes,0,"distributionManagement");
+    if child(&nodes,dist,"relocation") != nodes.len() || child(&nodes,0,"repositories") != nodes.len() {
+        return "!relocation or custom repositories";
+    }
+    let profiles = child(&nodes,0,"profiles");
+    if profiles > nodes.len() { return "!ambiguous profiles"; }
+    if profiles < nodes.len() {
+        let mut i = profiles+1;
+        while i < nodes[profiles].next {
+            if !str_eq(nodes[i].tag,"profile") || child(&nodes,i,"dependencies") != nodes.len() ||
+                child(&nodes,i,"dependencyManagement") != nodes.len() || child(&nodes,i,"repositories") != nodes.len() {
+                return "!profile-specific dependencies or repositories";
+            }
+            i = nodes[i].next;
+        }
+    }
+    if !dependencies(&nodes,child(&nodes,0,"dependencyManagement"),queue,false) ||
+        !dependencies(&nodes,0,queue,!parent) { return "!unsupported or conflicting transitive dependencies"; }
+    ancestor
 }
