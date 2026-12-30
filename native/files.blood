@@ -98,10 +98,9 @@ fn mode_index(os: i32) -> usize {
     if os == 1 { return 4; }
     2
 }
-fn mode_at(dir: i32, name: &str, os: i32) -> i32 {
-    let mut buf = [0u16;128];
+fn mode_at(dir: i32, name: &str, os: i32, buf: &mut [u16;128]) -> i32 {
     let flags: i32 = if os == 0 { 256 } else { 32 };
-    if Files.fstatat(dir,sys.c(name),&mut buf as *mut u8,flags) != 0 { return -1; }
+    if Files.fstatat(dir,sys.c(name),buf as *mut u8,flags) != 0 { return -1; }
     buf[mode_index(os)] as i32
 }
 pub fn mode(fd: i32) -> i32 {
@@ -152,7 +151,8 @@ pub fn parent_fd(root: &str, path: &str, create: bool) -> i32 {
 pub fn open_source(dir: i32, name: &str) -> i32 {
     let os = sys.platform();
     // Avoid blocking on FIFOs even if a directory entry changes after fstatat.
-    if (mode_at(dir,name,os) & 0xf000) != 0x8000 { return -1; }
+    let mut buf = [0u16;128];
+    if (mode_at(dir,name,os,&mut buf) & 0xf000) != 0x8000 { return -1; }
     let flags: i32 = if os == 0 { 0x20800 } else { 0x104 };
     let fd = Files.openat(dir,sys.c(name),flags,0);
     if fd >= 0 && (mode(fd) & 0xf000) != 0x8000 { sys.close(fd); return -1; }
@@ -182,11 +182,14 @@ pub fn stamp(root: &str, path: &str) -> &str {
     let dir = parent_fd(root,path,false);
     if dir < 0 { return ""; }
     let os = sys.platform();
-    let flags: i32 = if os == 0 { 256 } else { 32 };
     let mut buf = [0u16;128];
-    let rc = Files.fstatat(dir,sys.c(basename(path)),&mut buf as *mut u8,flags);
+    let kind = mode_at(dir,basename(path),os,&mut buf) & 0xf000;
     sys.close(dir);
-    if rc != 0 || ((buf[mode_index(os)] as i32) & 0xf000) != 0x8000 { return ""; }
+    if kind != 0x8000 { return ""; }
+    fingerprint(&buf,os)
+}
+
+fn fingerprint(buf: &[u16;128], os: i32) -> &str {
     // Device/inode, size, mtime and ctime. Omit atime, which changes on reads.
     let digits = "0123456789abcdef".as_bytes();
     let mut key = String.new();
@@ -247,7 +250,8 @@ fn sort(v: &mut Vec<&str>) {
     }
 }
 
-fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>) {
+fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>,
+        capture: bool, stamps: &mut Vec<&str>) {
     let mut names = sys.list_fd(Files.dup(dir));
     sort(&mut names);
     let mut dirs: Vec<&str> = Vec.new();
@@ -257,10 +261,12 @@ fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>
         let name = names[i];
         i += 1;
         if failed(checked(name)) { continue; }
-        let kind = mode_at(dir,name,os) & 0xf000;
+        let mut buf = [0u16;128];
+        let kind = mode_at(dir,name,os,&mut buf) & 0xf000;
         if kind == 0x4000 && allowed(name) { dirs.push(name); }
         if kind == 0x8000 && (assets || source(name)) {
             result.push(str_concat(prefix,name));
+            if capture { stamps.push(fingerprint(&buf,os)); }
         }
     }
     i = 0;
@@ -269,19 +275,30 @@ fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>
         let sub = Files.openat(dir,sys.c(name),dir_flags(os),0);
         if sub >= 0 {
             let path = str_concat(str_concat(prefix,name),"/");
-            walk(sub,path,resources,os,result);
+            walk(sub,path,resources,os,result,capture,stamps);
             sys.close(sub);
         }
         i += 1;
     }
 }
 
-pub fn list(root: &str, resources: bool) -> Vec<&str> {
+fn collect(root: &str, resources: bool, capture: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
     let mut result: Vec<&str> = Vec.new();
     let dir = root_fd(root);
     if dir >= 0 {
-        walk(dir,"",resources,sys.platform(),&mut result);
+        walk(dir,"",resources,sys.platform(),&mut result,capture,stamps);
         sys.close(dir);
     }
     result
+}
+
+pub fn list(root: &str, resources: bool) -> Vec<&str> {
+    let mut unused: Vec<&str> = Vec.new();
+    collect(root,resources,false,&mut unused)
+}
+
+// Pass an empty vector to receive one stamp per path, including resources.
+// Reuse the no-follow stat above instead of reopening every ancestor.
+pub fn list_stamped(root: &str, resources: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
+    collect(root,resources,true,stamps)
 }
