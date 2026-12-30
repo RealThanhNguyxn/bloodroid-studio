@@ -42,6 +42,18 @@ function fixture(t) {
       else if (cmd.startsWith('shell am start ')) console.log(env.LAUNCH || 'Status: ok')
       else if (cmd.startsWith('shell pidof ')) console.log(env.PIDS ?? '123')
       else if (cmd.startsWith('logcat ')) console.log('filtered output')
+      else if (cmd==='jdwp') {
+        console.log(env.JDWP || '123')
+        if (env.STREAM) setTimeout(()=>{},15000)
+      } else if (cmd==='forward --list') {
+        if (env.EXISTING || require('node:fs').existsSync(env.MAPPING))
+          console.log(args[1]+' tcp:'+env.PORT+' jdwp:123')
+      } else if (cmd==='forward --no-rebind tcp:0 jdwp:123') {
+        require('node:fs').writeFileSync(env.MAPPING,'owned')
+        console.log(env.PORT)
+      } else if (cmd==='forward --remove tcp:'+env.PORT) {
+        require('node:fs').unlinkSync(env.MAPPING)
+      }
       else if (cmd.startsWith('shell am force-stop ')) process.exitCode=0
       else if (!cmd.startsWith('shell input ')) process.exit(3)
     }
@@ -169,4 +181,93 @@ test('only named, installed virtual devices may launch and immediate failures ar
   assert.match(start('-wipe-data').log,/Invalid AVD/)
   assert.match(start('Unknown').log,/Unknown Android/)
   assert.match(start('Phone_API_35').log,/exited/)
+})
+
+async function expectDebug(call, pattern) {
+  let state
+  for(let i=0;i<120;i++){
+    state=call('debug',{command:''})
+    if(pattern.test(state.log))return state
+    if(!state.active)break
+    await delay(50)
+  }
+  assert.fail('Missing '+pattern+' in '+JSON.stringify(state))
+}
+
+test('streaming JDWP, strict debugger commands and cleanup of only owned forwards',async t=>{
+  const {call,join,env,actions,executable}=fixture(t)
+  env.MAPPING=join('mapping')
+  env.PORT='41417'
+  const debug=()=>call('execute',{action:'debug',serial:'phone'})
+  assert.match(debug().log,/JDB not found/)
+  executable('jdb', "console.log('Connected'); process.stdin.on('data',chunk=>{console.log('sent '+chunk); if(chunk.toString().trim()==='exit') process.exit(0)})")
+  env.JDWP='1234'
+  assert.equal(debug().ok,false)
+  assert.equal(actions().filter(a=>a[2]==='forward').length,0)
+  env.JDWP='123'
+  env.STREAM='yes'
+  env.EXISTING='yes'
+  try {
+    let answer=debug()
+    assert.equal(answer.ok,true,answer.log)
+    assert.match(answer.log,/Existing JDWP/)
+    assert.ok((await expectDebug(call,/Connected/)).active)
+    for(const command of ['threads\nexit','stop at A:0','stop at A:3\ncont','eval 1+1','locals; quit']) {
+      assert.ok(call('debug',{command}).error)
+    }
+    call('debug',{command:'threads'})
+    await expectDebug(call,/sent threads/)
+    assert.equal(call('debug',{command:'exit'}).active,false)
+    assert.equal(actions().filter(a=>a[3]==='--remove').length,0)
+    delete env.EXISTING
+    delete env.STREAM
+    answer=debug()
+    assert.equal(answer.ok,true,answer.log)
+    assert.equal(fs.existsSync(env.MAPPING),true)
+    assert.ok(call('close').ok)
+    assert.equal(fs.existsSync(env.MAPPING),false)
+    assert.deepEqual(actions().at(-1),['-s','phone','forward','--remove','tcp:41417'])
+    assert.equal(call('debug',{command:''}).active,false)
+  } finally {call('close')}
+})
+
+test('live JDK debugger sees a breakpoint, locals and step through separate worker requests', async t=>{
+  const {env,call,join}=fixture(t)
+  if(['javac','java','jdb'].some(tool=>spawnSync(tool,['-version']).error))return t.skip('JDK unavailable')
+  const src=join('Probe.java')
+  fs.writeFileSync(src,[
+    'class Probe {',
+    '  public static void main(String[] args) throws Exception {',
+    '    int n = 0;',
+    '    while (true) {',
+    '      Thread.sleep(100);',
+    '      n++;',
+    '    }',
+    '  }',
+    '}'].join('\n'))
+  const compiled=spawnSync('javac',['-g',src])
+  assert.equal(compiled.status,0,compiled.stderr.toString())
+  const vm=spawn('java',['-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0','-cp',env.HOME,'Probe'])
+  try {
+    const [line]=await once(vm.stdout,'data',{signal:AbortSignal.timeout(10000)})
+    env.PORT=line.toString().trim().split(' ').at(-1)
+    env.MAPPING=join('forward')
+    env.PATH+=path.delimiter+process.env.PATH
+    const start=call('execute',{action:'debug',serial:'phone'})
+    assert.equal(start.ok,true,start.log)
+    await expectDebug(call,/Initializing jdb/)
+    const debug=command=>call('debug',{command})
+    debug('stop at Probe:6')
+    await expectDebug(call,/Breakpoint hit/)
+    debug('locals')
+    await expectDebug(call,/n = \d+/)
+    debug('next')
+    await expectDebug(call,/Step completed/)
+    debug('cont')
+    assert.equal(debug('exit').active,false)
+    assert.equal(fs.existsSync(env.MAPPING),false)
+  } finally {
+    vm.kill()
+    call('close')
+  }
 })

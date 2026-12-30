@@ -2,6 +2,7 @@
 mod sys;
 mod json;
 mod device_text;
+mod device_jdb;
 
 fn cat(a: &str, b: &str, c: &str) -> &str { json.cat(a,b,c) }
 fn q(s: &str) -> &str { json.quote(s) }
@@ -283,22 +284,56 @@ fn deploy(t: &Target, apk: &str, component: &str) -> Scan {
     Scan { rows: joined(log, details), error: "" }
 }
 
+fn attach(t: &Target, pid: &str, log: &str, artifact: &str) -> &str {
+    // Some ADB versions stream JDWP process changes instead of exiting after
+    // the first batch. A timeout is usable only with an exact reported PID.
+    let jdwp = adb_cmd(t,"jdwp",2000);
+    let pids = device_text.split(jdwp.out,false);
+    let mut found = false;
+    for i in 0..pids.len() { if pids[i] == pid { found = true; } }
+    if !found || jdwp.truncated || (jdwp.code != 0 && !jdwp.timed_out) {
+        return result(false,joined(log,cat("PID ",pid," is not listed by adb jdwp. Run a debuggable build.")),artifact);
+    }
+    let forwards = adb_cmd(t,"forward --list",5000);
+    let err = problem(&forwards,"adb forward");
+    if !err.is_empty() { return result(false,joined(log,err),artifact); }
+    let mut port = device_jdb.find(forwards.out,t.serial,pid,"");
+    let mut owned = "";
+    let mut label = "Existing JDWP forward for PID ";
+    if port.is_empty() {
+        let forward = adb_cmd(t,str_concat("forward --no-rebind tcp:0 jdwp:",pid),5000);
+        let failure = problem(&forward,"adb forward");
+        if !failure.is_empty() { return result(false,joined(log,failure),artifact); }
+        port = device_text.trim(forward.out);
+        if !device_text.number(port,65535,false) {
+            return result(false,joined(log,"ADB did not return a valid JDWP port."),artifact);
+        }
+        label = "JDWP forward ready for PID ";
+        owned = pid;
+    }
+    let error = device_jdb.attach(t.adb,t.serial,t.cwd,owned,port);
+    if !error.is_empty() { return result(false,joined(log,error),artifact); }
+    result(true,joined(log,cat(label,pid,str_concat(". Attach with jdb -attach localhost:",port))),artifact)
+}
+
 fn execute(req: &str) -> &str {
     let action = text(req, "action");
     if action == "emulator" { return start_avd(text(req, "avd")); }
-    if action != "run" && action != "stop" && action != "logcat" {
+    if action != "run" && action != "stop" && action != "logcat" && action != "debug" {
         return json.error("Unknown device action");
     }
     let artifact = sys.read(session("artifact.json"), 4194304);
     if !json.valid(artifact) || !json.boolval(artifact, "ok") {
         return json.error("Build or run the app first");
     }
+    if action == "debug" && sys.which("jdb").is_empty() { return result(false,"JDB not found. Install a JDK first.",artifact); }
     let package = text(artifact,"package");
     if !device_text.java_name(package, true) {
         return result(false, "Invalid or missing application package.", artifact);
     }
     let t = select_target(text(req, "serial"));
     if !t.error.is_empty() { return result(false, t.error, artifact); }
+    if action != "logcat" && !device_jdb.close() { return result(false,"Could not close debugger",artifact); }
     if action == "stop" {
         let stop = adb_cmd(&t, str_concat("shell am force-stop --user current ",package), 5000);
         let err = problem(&stop,"am force-stop");
@@ -307,7 +342,8 @@ fn execute(req: &str) -> &str {
         if !details.is_empty() { return result(false, details, artifact); }
         return result(true,cat("Stopped ", package, cat(" on ", t.serial, ".")),artifact);
     }
-    if action == "run" {
+    let mut log = "";
+    if action == "run" || action == "debug" {
         let component = device_text.component(package,text(artifact,"activity"));
         if component.is_empty() { return result(false,"Invalid or missing launcher activity.",artifact); }
         let apk = text(artifact,"apk");
@@ -316,13 +352,15 @@ fn execute(req: &str) -> &str {
         }
         let deployed = deploy(&t, apk, component);
         if !deployed.error.is_empty() { return result(false, deployed.error,artifact); }
-        return result(true,deployed.rows,artifact);
+        log = deployed.rows;
+        if action == "run" { return result(true,log,artifact); }
     }
     let find = adb_cmd(&t,str_concat("shell pidof ", package),5000);
     let pid = device_text.trim(find.out);
     if find.code != 0 || find.truncated || !device_text.number(pid,2147483647,false) {
-        return result(false,joined(cat("Expected one running process for ",package,". Run the app first."),output(&find)),artifact);
+        return result(false,joined(log,joined(cat("Expected one running process for ",package,". Run the app first."),output(&find))),artifact);
     }
+    if action == "debug" { return attach(&t,pid,log,artifact); }
     let logs = adb_cmd(&t,str_concat("logcat -d -t 300 -v threadtime --pid=",pid),5000);
     let err = problem(&logs,"adb logcat");
     if !err.is_empty() { return result(false,err,artifact); }
@@ -332,6 +370,12 @@ fn execute(req: &str) -> &str {
 }
 
 fn dispatch(op: &str, req: &str) -> &str {
+    if op == "debug" { return device_jdb.message(req); }
+    if op == "close" {
+        if !device_jdb.close() { return json.error("Could not close debugger"); }
+        sys.remove(session("jdb.log"));
+        return "{\"ok\":true}";
+    }
     if op == "execute" { return execute(req); }
     if op == "devices" { return inventory(); }
     if op == "screen" { return screen(req); }
@@ -339,6 +383,9 @@ fn dispatch(op: &str, req: &str) -> &str {
 }
 
 fn main() -> i32 {
+    if !sys.env("BS_SESSION").starts_with("/") { println_str(json.error("Missing Studio session")); return 0; }
+    if args_count() == 7 && args_get(1) == "--jdb-monitor" { return device_jdb.monitor(); }
+    if args_count() != 2 { println_str(json.error("Missing device operation")); return 0; }
     let req = json.read();
     if !json.valid(req) || !device_text.trim(req).starts_with("{") {
         println_str(json.error("Invalid device request"));
