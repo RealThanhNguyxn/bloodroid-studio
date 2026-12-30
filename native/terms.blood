@@ -1,0 +1,129 @@
+// Google agreements for direct SDK ZIPs and standalone Platform Tools.
+// The tools entry point imports json and sys alongside this module.
+fn metadata(url: &str) -> &str {
+    let mut args: Vec<&str> = Vec.new();
+    args.push("/usr/bin/curl");
+    args.push("-q"); // Ignore ~/.curlrc, including redirects and output paths.
+    args.push("-fsSL");
+    args.push("--proto");
+    args.push("=https");
+    args.push("--compressed");
+    args.push("--max-time");
+    args.push("30");
+    args.push("--max-filesize");
+    args.push("4194304");
+    args.push(url);
+    let res = sys.run(&args, "", "", 31000, 4194304);
+    if res.code != 0 || res.timed_out || res.truncated { return ""; }
+    res.out
+}
+
+fn pinned(text: &str, digest: &str) -> bool {
+    if str_len(text) == 0 { return false; }
+    let mut args: Vec<&str> = Vec.new();
+    if sys.mac() {
+        args.push("/usr/bin/shasum");
+        args.push("-a");
+        args.push("256");
+    } else {
+        args.push("/usr/bin/sha256sum");
+    }
+    let res = sys.run(&args, "", text, 5000, 1024);
+    res.code == 0 && !res.truncated && str_eq(json.slice(res.out, 0, 64), digest)
+}
+
+fn find(text: &str, marker: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    let first = marker.as_bytes()[0];
+    let size = str_len(marker) as usize;
+    let mut i = start;
+    while i + size <= bytes.len() {
+        if bytes[i] == first && str_eq(json.slice(text, i, i + size), marker) { return i; }
+        i += 1;
+    }
+    bytes.len()
+}
+
+// Require a unique opening marker and a complete section. Changes to the
+// upstream format must fail closed instead of displaying a partial agreement.
+fn section(text: &str, opening: &str, closing: &str) -> &str {
+    let n = str_len(text) as usize;
+    let at = find(text, opening, 0);
+    if at == n { return ""; }
+    let start = at + str_len(opening) as usize;
+    let end = find(text, closing, start);
+    if end == n || find(text, opening, start) != n { return ""; }
+    json.slice(text, start, end)
+}
+
+fn plain(body: &str) -> &str {
+    let n = str_len(body) as usize;
+    let mut out = String.new();
+    let mut i: usize = 0;
+    while i < n {
+        let tag = find(body, "<", i);
+        out.push_str(json.slice(body, i, tag));
+        if tag == n { break; }
+        let end = find(body, ">", tag + 1);
+        if end == n { return ""; }
+        i = end + 1;
+    }
+    let text = out.as_str();
+    let bytes = text.as_bytes();
+    let mut start: usize = 0;
+    let mut end = bytes.len();
+    while start < end && bytes[start] <= 32 { start += 1; }
+    while end > start && bytes[end - 1] <= 32 { end -= 1; }
+    json.slice(text, start, end)
+}
+
+fn platform_terms() -> &str {
+    let url = "https://developer.android.com/tools/releases/platform-tools?hl=en";
+    let page = metadata(url);
+    let dialog = if sys.mac() { "<div id=\"dac-download-mac-dialog-id\"" }
+                 else { "<div id=\"dac-download-linux-dialog-id\"" };
+    let link = if sys.mac() { "platform-tools-latest-darwin.zip\"" }
+               else { "platform-tools-latest-linux.zip\"" };
+    let body = section(section(page, dialog, link), "<div class=\"dialog-content-stretch sdk-terms\">", "</div>");
+    let text = plain(body);
+    if !pinned(text, "3e871d81666405886a98eed9c2c6bc5f51b69f4bfd43876f8806428f018fb60e") { return ""; }
+    str_concat(json.cat("Android SDK Platform Tools\n", url, "\n\n"), text)
+}
+
+fn sdk_package(repo: &str, path: &str, archive: &str) -> bool {
+    let opening = json.cat("<remotePackage path=\"", path, "\">");
+    let package = section(repo, opening, "</remotePackage>");
+    str_eq(section(package, "<channelRef", "/>"), " ref=\"channel-0\"") &&
+        str_eq(section(package, "<uses-license", "/>"), " ref=\"android-sdk-license\"") &&
+        package.contains(json.cat("<url>", archive, "</url>")) && !package.contains("<remotePackage")
+}
+
+fn sdk_terms() -> &str {
+    let url = "https://developer.android.com/studio/terms?hl=en";
+    let download = plain(section(metadata(url), "<div class=\"sdk-terms\">", "</div>"));
+    if !pinned(download, "f9cfb05d7f81b0de94e757d21ecba55f011a16acec83afda2744649f01aab54a") { return ""; }
+
+    let index = "https://dl.google.com/android/repository/repository2-3.xml";
+    let repo = section(metadata(index), "<sdk:sdk-repository ", "</sdk:sdk-repository>");
+    // Match only Google's stable schema. Do not resolve entities, parse comments
+    // as packages, or silently accept additional licenses or preview channels.
+    if repo.contains("<!") || repo.contains("&") { return ""; }
+    let archive = if sys.mac() { "build-tools_r34-macosx.zip" } else { "build-tools_r34-linux.zip" };
+    if !sdk_package(repo, "platforms;android-35", "platform-35_r02.zip") ||
+       !sdk_package(repo, "build-tools;34.0.0", archive) { return ""; }
+    let sdk = section(repo, "<license id=\"android-sdk-license\" type=\"text\">", "</license>");
+    if !pinned(sdk, "1f8729233617b193fd619213792ae16a41b95d2bbbf525dfe66998252ba68b16") { return ""; }
+    let first = json.cat("1. Android SDK download\n", url, "\n\n");
+    let second = json.cat("\n\n2. Android SDK packages (Platform 35 and Build Tools 34.0.0)\n", index, "\n\n");
+    json.cat(first, download, str_concat(second, sdk))
+}
+
+fn supported(component: &str) -> bool {
+    str_eq(component, "java") || str_eq(component, "kotlin") ||
+        str_eq(component, "gradle") || str_eq(component, "adb")
+}
+
+fn agreements(component: &str) -> &str {
+    if str_eq(component, "adb") { return platform_terms(); }
+    sdk_terms()
+}
