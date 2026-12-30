@@ -92,9 +92,10 @@ evaluated. Use the Android build for authoritative validation.
 The worker uses the workspace file traversal, which skips symlinks and common
 output directories. Both project operations enforce a 10,000-file limit.
 Each index request compares the project root, ordered paths and source file
-stamps with a snapshot in `BS_SESSION/analysis-v1`. Stamps include file
-identity, size, modification time and change time. An unchanged manifest
-allows reuse of the entire JSON response.
+stamps with a snapshot in `BS_SESSION/analysis-v1`. The workspace collects
+file identity, size, modification time and change time during traversal.
+An unchanged manifest allows reuse of the entire JSON response without
+parsing individual file records.
 
 After a save, only changed sources need rescanning. The worker relinks cached
 declarations and references so a change in one file updates diagnostics in
@@ -115,8 +116,22 @@ one Java file. The cold case cleared the session cache before each run.
 
 | Operation | Median |
 | --- | ---: |
-| Analyze Java with 128 methods | 8.20 ms |
-| Analyze XML with 96 text views | 7.19 ms |
-| Search for a class name | 18.03 ms |
-| Index from scratch | 43.78 ms |
-| Index unchanged files | 18.21 ms |
+| Analyze Java with 128 methods | 16.04 ms |
+| Analyze XML with 96 text views | 7.53 ms |
+| Search for a class name | 27.47 ms |
+| Index from scratch | 35.20 ms |
+| Index unchanged files | 4.68 ms |
+
+A second local comparison used 500 Java files, 500 layouts and one values
+file with 500 strings. The two builds alternated execution order for nine
+runs per case. Their JSON responses matched byte for byte. On unchanged
+files, collecting stamps during traversal reduced Linux `openat` calls
+from 9,526 to 16. Wall times varied with host load and include process
+launch and reading the JSON output.
+
+| Index operation | Separate stamp lookup | Stamps from traversal |
+| --- | ---: | ---: |
+| Cold session | 979.71 ms | 822.17 ms |
+| Unchanged files | 230.53 ms | 51.82 ms |
+| Change one Java reference | 144.73 ms | 62.55 ms |
+| Shift 500 value declarations by one line | 310.29 ms | 145.98 ms |
