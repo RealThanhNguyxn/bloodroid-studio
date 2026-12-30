@@ -79,3 +79,4 @@ Set `STUDIO_APK=1` for the GUI APK build check. The real Kotlin build test uses 
 ## Merge order
 
 1. [PR #1 — Bloodroid Studio desktop IDE](https://github.com/mohakchakraborty2004/bloodroid-studio/pull/1) targets `main` directly. No prerequisite PRs are needed for the IDE.
+2. [PR #2 — USB discovery and standalone Platform Tools setup](https://github.com/mohakchakraborty2004/bloodroid-studio/pull/2) follows the merged desktop IDE changes in #1.

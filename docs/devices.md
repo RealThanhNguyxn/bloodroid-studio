@@ -98,3 +98,11 @@ For a read-only check against your installed SDK, run
 ```sh
 python3 -B -c 'import devices; print(devices.devices(), devices.avds())'
 ```
+
+## USB workflow verification
+
+Run `python3 -m unittest discover -s tests -p test_usb.py` for isolated path, permission, download and consent checks. The optional Playwright case in `tests/test_studio.py` exercises the complete UI with a temporary executable and fixture agreement. It covers a missing installation, a disabled confirmation button, the refresh after setup, an unauthorized phone, an offline phone, a connected target and disconnection.
+
+The Mac renderer also ran under Linux Electron with the Linux Python and Blood binaries. It loaded the live Google Platform Tools agreement without accepting it. Adding a real Linux ADB binary to an incomplete managed SDK while Studio was running made the next refresh find it. Against an isolated Android-x86 guest, Studio automatically switched from offline to connected and captured Android’s boot screen. This used loopback ADB. Physical USB on macOS and Google’s Mac binaries still need native testing.
+
+![Live Android guest reached through the partial SDK and displayed by Studio](usb-transport.png)
