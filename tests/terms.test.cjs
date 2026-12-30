@@ -160,3 +160,28 @@ test('Android agreement review and one-time consent in Blood', {
     }
   })
 })
+
+// Optional integration check. Only public agreement pages and repository
+// metadata are requested. No consent flags or install commands are sent.
+test('live tools license reviews both SDK and Platform Tools agreements', {
+  skip: process.env.BS_LIVE_TERMS !== '1' && 'set BS_LIVE_TERMS=1 to check public metadata'
+}, t => {
+  const { env } = require('./session.cjs').fixture(t)
+  const license = (component, network) => JSON.parse(execFileSync(join(env.BS_BIN, 'tools'), ['license'], {
+    env: { ...process.env, ...env }, input: JSON.stringify({ component, network }), timeout: 75000
+  }))
+  assert.ok(license('java', 'true').error)
+  const sdkReview = license('java', true)
+  assert.ifError(sdkReview.error)
+  assert.match(sdkReview.review, /^[a-f0-9]{64}$/)
+  assert.ok(sdkReview.text.includes('https://developer.android.com/studio/terms?hl=en'))
+  assert.ok(sdkReview.text.includes('https://dl.google.com/android/repository/repository2-3.xml'))
+  assert.ok(sdkReview.text.length > 33000)
+  const phoneReview = license('adb', true)
+  assert.ifError(phoneReview.error)
+  assert.match(phoneReview.review, /^[a-f0-9]{64}$/)
+  assert.notEqual(phoneReview.review, sdkReview.review)
+  assert.ok(phoneReview.text.includes('https://developer.android.com/tools/releases/platform-tools?hl=en'))
+  assert.ok(phoneReview.text.length > 16000)
+  assert.deepEqual(fs.readdirSync(env.BS_DATA), [])
+})
