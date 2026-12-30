@@ -219,32 +219,16 @@ fn project(s: &Vec<i32>) -> i32 {
     0
 }
 
-// Select the build and deployment stages. Host adapters supply machine-
-// specific SDK paths and execute one stage at a time, stopping on failure.
+// Stages run in order. A failed build must never install an older APK.
 fn workflow(s: &Vec<i32>) -> i32 {
     let action: i32 = at(s, 0);
     if action == 76 { println_str("logcat"); return 0; }
     if action == 69 { println_str("emulator"); return 0; }
+    if action == 84 { println_str("stop"); return 0; }
     if action != 66 && action != 82 && action != 68 { return 1; }
-    if action != 66 { println_str("device"); }
-    if at(s, 1) == 71 {
-        println_str("gradle");
-    } else {
-        println_str("resources");
-        println_str("javac");
-        println_str("dex");
-        println_str("package");
-        println_str("align");
-        println_str("sign");
-        println_str("verify");
-    }
-    if action != 66 {
-        println_str("install");
-        if action == 68 {
-            println_str("suspend");
-            println_str("attach");
-        } else { println_str("launch"); }
-    }
+    println_str("build");
+    if action == 68 { println_str("debug"); }
+    if action == 82 { println_str("run"); }
     0
 }
 

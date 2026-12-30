@@ -11,5 +11,5 @@ if [ ! -x "$root/bootstrap/seed" ]; then
 fi
 export BLOOD_RUST_RUNTIME="$root/bootstrap/libblood_runtime_blood.a"
 mkdir -p build
-"$root/bootstrap/seed" build core.blood --no-cache -o build/core.ll
+"$root/bootstrap/seed" build core.blood --release --no-cache -o build/core.ll
 test -x build/core
