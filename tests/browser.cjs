@@ -33,7 +33,7 @@ function browserSuite(name, define) {
         }
         if (/^http:\/\/studio\.test\/(editor|preview)\.js$/.test(url)) {
           return route.fulfill({contentType:'text/javascript',
-            path:path.resolve(__dirname, '../web', new URL(url).pathname.slice(1))})
+            path:path.join(require('./session.cjs').app, 'web', new URL(url).pathname.slice(1))})
         }
         requests.push(url)
         return route.abort()
