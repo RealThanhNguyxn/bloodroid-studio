@@ -2,6 +2,7 @@
 // payload. Worker names, project identity, paths and environment are owned here.
 mod sys;
 mod json;
+mod files;
 
 bridge "C" Entropy {
     fn arc4random_buf(data: *mut u8, count: i64);
@@ -256,7 +257,7 @@ fn route(op: &str, req: &str) -> &str {
        !sys.env("BS_DATA").starts_with("/") {
         return json.error("Studio session is not configured");
     }
-    if str_len(req) > 8388608 || !json.valid(req) || !json.is_object(req) {
+    if str_len(req) > 8388608 || files.failed(files.checked(req)) || !json.valid(req) || !json.is_object(req) {
         return json.error("Invalid or oversized JSON request");
     }
     if str_eq(op, "shutdown") {
