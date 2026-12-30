@@ -16,7 +16,6 @@ fn letter(c: i32) -> bool {
     (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 || c >= 128
 }
 
-
 fn at(s: &[u8], i: usize) -> i32 {
     if i >= s.len() { return 0; }
     s[i] as i32
@@ -36,10 +35,26 @@ fn keywords() -> &str {
     " abstract as boolean break byte case catch char class const continue data default do double else enum extends false final finally float for fun if implements import in instanceof int interface internal is let long native new null object open override package private protected public return sealed short static super suspend switch synchronized this throw throws true try val var void when while String "
 }
 
-fn keyword(s: &[u8], start: usize, end: usize) -> bool {
-    let list = keywords().as_bytes();
+// The vocabulary groups words by their first ASCII letter. Build the
+// group offsets once instead of walking every keyword for every identifier.
+fn groups(list: &[u8]) -> Vec<usize> {
+    let mut offsets: Vec<usize> = Vec.new();
+    while offsets.len() < 128 { offsets.push(0); }
     let mut i: usize = 1;
     while i < list.len() {
+        let first = list[i] as usize;
+        if offsets[first] == 0 { offsets[first] = i; }
+        while i < list.len() && list[i] != 32 { i += 1; }
+        i += 1;
+    }
+    offsets
+}
+
+fn keyword(s: &[u8], start: usize, end: usize, list: &[u8], offsets: &Vec<usize>) -> bool {
+    let first = s[start] as usize;
+    if first >= 128 || offsets[first] == 0 { return false; }
+    let mut i = offsets[first];
+    while i < list.len() && list[i] == s[start] {
         let mut k: usize = 0;
         while start + k < end && i + k < list.len() && s[start + k] == list[i + k] {
             k += 1;
@@ -54,6 +69,8 @@ fn keyword(s: &[u8], start: usize, end: usize) -> bool {
 // 1 keyword, 2 type, 3 string, 4 comment, 5 number, 6 call,
 // 7 attribute/annotation, 8 element, 9 symbol, 10+ diagnostics.
 pub fn scan(s: &[u8], xml: bool) -> Vec<Span> {
+    let words = keywords().as_bytes();
+    let offsets = groups(words);
     let mut out: Vec<Span> = Vec.new();
     let mut stack: Vec<usize> = Vec.new();
     let mut depth: usize = 0;
@@ -106,7 +123,7 @@ pub fn scan(s: &[u8], xml: bool) -> Vec<Span> {
             }
         } else if letter(c) || c == 64 {
             while letter(at(s, i)) || digit(at(s, i)) { i += 1; }
-            let is_key: bool = keyword(s, start, i);
+            let is_key: bool = keyword(s, start, i, words, &offsets);
             let upper: bool = c >= 65 && c <= 90;
             let mut next: usize = i;
             while at(s, next) == 32 { next += 1; }
