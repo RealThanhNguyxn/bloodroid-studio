@@ -1,0 +1,88 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { summary } = require('../perf/desktop.cjs')
+const { bloodroid020 } = require('../perf/orbit.json')
+
+const root = path.resolve(__dirname, '..')
+const english = path.join(root, 'README.md')
+const index = path.join(root, 'docs/languages.md')
+const directory = path.join(root, 'docs/readme')
+const pages = [english, ...fs.readdirSync(directory).filter(name => name.endsWith('.md'))
+  .map(name => path.join(directory, name))]
+
+function read(file) {
+  return fs.readFileSync(file, 'utf8')
+}
+
+// Resolve reference links relative to their own page, including the screenshot.
+function links(file) {
+  const markdown = read(file)
+  const targets = new Map()
+  for (const [, key, url] of markdown.matchAll(/^\[([^\]]+)\]: (\S+)/gm)) {
+    assert.ok(!targets.has(key), `${file}: duplicate [${key}]`)
+    if (url.startsWith('https://')) {
+      targets.set(key, url)
+    } else {
+      const [name, anchor] = url.split('#')
+      const target = path.resolve(path.dirname(file), name)
+      assert.ok(fs.existsSync(target), `${file}: missing ${url}`)
+      targets.set(key, anchor ? target + '#' + anchor : target)
+    }
+  }
+  const used = [...markdown.matchAll(/\]\[([^\]]+)\]/g)].map(match => match[1])
+  assert.deepEqual(new Set(used), new Set(targets.keys()), file)
+  return targets
+}
+
+test('README translations are indexed and share working local paths and consistent URLs', () => {
+  assert.deepEqual([...links(index).values()].sort(), [...pages].sort())
+  const shared = links(english)
+  for (const [key, target] of shared) if (pages.includes(target)) shared.delete(key)
+  assert.equal(shared.get('languages'), index)
+  for (const file of pages.slice(1)) {
+    const translated = links(file)
+    assert.equal(translated.get('en'), english, file)
+    translated.delete('en')
+    assert.deepEqual(translated, shared, file)
+  }
+})
+
+test('package filenames point to the corresponding release assets', () => {
+  const { version } = require('../package.json')
+  const release = `https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v${version}`
+  const targets = links(english)
+  assert.equal(targets.get('checksums'), `${release}/SHA256SUMS`)
+  for (const file of pages) {
+    const packages = [...read(file).matchAll(/\[`([^`]+)`\]\[(ubuntu|mac-arm|mac-intel|windows)\]/g)]
+    assert.equal(packages.length, 4, file)
+    for (const [, filename, key] of packages) {
+      assert.equal(targets.get(key), `${release}/${filename}`, file)
+    }
+  }
+})
+
+test('README comparisons match the recorded Orbit medians and percentage changes', () => {
+  const rows = summary(bloodroid020)
+  function cells(key, factor, unit, digits = 2) {
+    const { median, studio } = rows[key]
+    const format = value => (value * factor).toLocaleString('en-US', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits
+    }) + unit
+    const change = studio.changePct.toFixed(2).replace('-', '−')
+    return `| ${format(median)} | ${format(studio.median)} | ${change}% |`
+  }
+  const expected = [
+    cells('warmSeconds', 1000, ' ms'),
+    cells('coldSeconds', 1000, ' ms'),
+    cells('idleMiB', 1, ' MiB'),
+    cells('activeCorePct', 1, '%', 3),
+    cells('installedBytes', 1e-6, ' MB'),
+    cells('cleanSeconds', 1000, ' ms')
+  ]
+  for (const file of pages) {
+    const markdown = read(file)
+    for (const row of expected) assert.ok(markdown.includes(row), `${file}: missing ${row}`)
+  }
+})

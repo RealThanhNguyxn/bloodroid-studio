@@ -1,0 +1,101 @@
+# <img src="../../web/mark.svg" width="32" alt=""> Bloodroid Studio
+
+**繁體中文** · [English][en] · **[全部 21 種語言][languages]**
+
+Bloodroid Studio 是一款用於開發 Android 應用程式的桌面 IDE。Electron 介面在沙箱中執行，並連接至以 Blood 撰寫的原生後端。
+
+即使未安裝 Android SDK，也能離線編輯 Java、Kotlin 和 XML 檔案、搜尋尚未儲存的內容、查看診斷資訊及預覽版面配置。
+
+## 下載 0.2.0
+
+| 平台 | 下載 | 安裝方式 |
+| --- | --- | --- |
+| Ubuntu 24.04 · amd64 | [`bloodroid-studio_0.2.0_amd64.deb`][ubuntu]<br>95.4 MiB | 使用 [App Center][install] 開啟安裝套件。Ubuntu 會安裝離線建置 Java 範例專案所需的工具。 |
+| macOS 13+ · Apple Silicon | [`Bloodroid-Studio-0.2.0-arm64.tar.xz`][mac-arm]<br>79.9 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
+| macOS 13+ · Intel | [`Bloodroid-Studio-0.2.0-x64.tar.xz`][mac-intel]<br>88.6 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
+| Windows · x64 · 免安裝版 | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | 將整個壓縮檔解壓縮至本機，選用較短且僅含 ASCII 字元的路徑，例如 `C:\Bloodroid`。專案路徑也只能包含 ASCII 字元。執行 `Bloodroid Studio.exe`。 |
+
+[SHA256SUMS][checksums] · [原始碼 (ZIP)][source]
+
+**預覽版注意事項**　[macOS 版應用程式][mac] 採用臨時簽章（ad hoc），未經 Apple 公證，Gatekeeper 可能會阻止其執行。Windows 版沒有數位簽章，且僅在 Wine 環境下測試過。請只開啟來源可信的版本。
+
+![編輯 Orbit 的 XML 版面配置時，右側顯示即時預覽][workspace]
+
+## 效能基準測試
+
+我們在同一部 Ubuntu 24.04 x64 虛擬機器上，以小型 Java 應用程式 Orbit 依序測試了 Bloodroid Studio 0.2.0 和 Android Studio Rabbit 3 (2026.2.3 Patch 1)。除了解壓縮後的大小只量測一次，其餘數值皆為三次測試的中位數。
+
+| 測量項目 | Bloodroid Studio | Android Studio | 與 Android Studio 相比 |
+| --- | ---: | ---: | ---: |
+| Java 編輯器就緒時間（暖啟動） | 251.59 ms | 5,263.68 ms | −95.22% |
+| Java 編輯器就緒時間（冷啟動） | 304.60 ms | 6,802.78 ms | −95.52% |
+| 閒置時的記憶體用量（PSS） | 252.15 MiB | 1,967.23 MiB | −87.18% |
+| 移動游標時的 CPU 使用率（占單一核心的百分比） | 5.416% | 64.577% | −91.61% |
+| 解壓縮後的大小（僅計入 IDE） | 279.49 MB | 3,748.08 MB | −92.54% |
+| Gradle 完整建置（clean） | 1,018.43 ms | 1,018.78 ms | −0.03% |
+
+測試冷啟動時，我們重設了 IDE 的使用者設定檔或快取，並保留作業系統的快取。解壓縮後的大小不含 SDK、Gradle 和專案檔案。
+
+**兩款 IDE 的 Gradle 建置時間幾乎相同。** 我們每次只開啟一款 IDE，從外部執行相同的離線建置，未使用 Android Gradle 外掛程式。這次只測試了一個小型專案，大型應用程式的測試結果可能不同。
+
+[測試方法與結果][perf] · [原始資料 (JSON)][data] · [驗證結果與限制][verification]
+
+## 執行你的第一個應用程式
+
+1. 選取 **New project**，在空白資料夾中建立 Java 或 Kotlin 計時器應用程式。也可以選取 **Open project** 開啟現有的專案資料夾。
+2. 開啟 **Manage tools** 或 **Studio setup**，選取 **Java & XML** 或 **Kotlin & XML**，確認缺少哪些工具，並詳閱 SDK 條款。ADB 用於連接裝置。建置應用程式還需要 [JDK 和 Android SDK][setup]。
+3. 編輯 `app/src/main/res/layout/activity_main.xml`。[預覽][preview]只能模擬 Android 的顯示效果，請在裝置上確認實際畫面。
+4. 選取 **Build**。請只信任你已檢查過的專案。建置指令碼可使用你的權限執行指令。已簽署的偵錯版 APK 位於 `app/build/outputs/apk/debug/`。
+5. 啟用 USB 偵錯並授權給你信任的電腦，或啟動虛擬裝置。選好目標裝置後，選取 **Run**。使用 **Logcat** 查看記錄，或使用 **Debug** 設定 Java 中斷點。
+
+[編輯器快速鍵][editor] · [USB 設定][usb] · [裝置與偵錯][devices]
+
+## 支援的專案類型
+
+- **直接建置**採用 [Blood 建置工具][build]，適用於由 Studio 產生且採用標準指令碼的單一模組專案。此工具支援本機的類別 JAR 檔和[部分 Maven Central 相依套件][deps]。
+- 如果專案含有 Gradle Wrapper，Studio 會優先使用 **Gradle**。如果專案需要自訂建置但沒有 Wrapper，請安裝 **Gradle compatibility**。Studio 會執行 `:app:assembleDebug`，並在標準位置尋找偵錯版 APK。若使用其他模組、產品變化版本（flavor）或重新命名的輸出檔案，可能需要另行設定 Gradle 建置流程。
+
+## 建置與測試 Studio
+
+在 Linux x86-64 上安裝 Git、Node.js 22.12+、npm、Clang 和 LLVM（皆為 18 版）、GNU coreutils、awk、連結器及標準建置工具。請使用具備 Electron 所需程式庫且支援 Chromium 沙箱的圖形桌面環境。建置時會下載[指定版本的 Blood 工具鏈][blood]。若 `BLOOD_ROOT` 已指向該版本的本機原始碼目錄，就會直接使用本機副本。
+
+```sh
+npm ci
+npm run build:native
+npm start
+```
+
+關閉 Studio 後，在儲存庫根目錄執行測試。
+
+```sh
+npm test
+npm run test:desktop
+```
+
+[測試先決條件][tests] · [桌面應用程式架構與封裝][desktop] · [原生路由模組][router]
+
+[en]: ../../README.md
+[languages]: ../languages.md
+[install]: ../installer.md
+[mac]: ../../packaging/macos/README.md
+[workspace]: ../workspace.png
+[perf]: ../../perf/README.md
+[data]: ../../perf/orbit.json
+[verification]: ../verification.md
+[setup]: ../setup.md
+[preview]: ../preview.md
+[editor]: ../editor.md
+[usb]: ../devices.md#connect-a-phone-over-usb
+[devices]: ../devices.md
+[build]: ../android-build.md
+[deps]: ../dependencies.md
+[blood]: https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2
+[tests]: ../../tests/README.md
+[desktop]: ../electron.md
+[router]: ../../native/router.blood
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/bloodroid-studio_0.2.0_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-x64.tar.xz
+[windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
