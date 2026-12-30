@@ -105,7 +105,7 @@ function startHost(root, project) {
     while (queue.length && active.size < 8) {
       const { op, body, bytes, resolve, reject } = queue.shift()
       queuedBytes -= bytes
-      invoke(op, body, op === 'execute' ? 1200000 : 120000).then(resolve, reject)
+      invoke(op, body, op === 'execute' ? 1_440_000 : 120_000).then(resolve, reject)
     }
   }
 
@@ -131,7 +131,7 @@ function startHost(root, project) {
     for (const job of active) job.cancel('Studio is closing')
     await Promise.all(Array.from(active, job => job.done))
     try {
-      await invoke('shutdown', '{}', 5000)
+      await invoke('shutdown', '{}', 20_000)
     } finally {
       await fs.promises.rm(env.BS_SESSION, { recursive: true, force: true })
     }

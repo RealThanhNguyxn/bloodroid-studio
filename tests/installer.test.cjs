@@ -54,11 +54,11 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   fs.accessSync(path.join(target, 'usr/share/icons/hicolor/256x256/apps/bloodroid-studio.png'))
   assert.equal(fs.statSync(path.join(app, 'chrome-sandbox')).mode & 0o7777, 0o4755)
   for (const file of files) assert.equal(fs.statSync(path.join(payload, file)).mode & 0o022, 0, file)
-  fs.unlinkSync(path.join(root, 'build/router'))
-  assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /router/)
   for (const file of ['setup/cache.zip', 'build/runner_tests', 'guest/image.blood']) {
     assert.ok(!fs.existsSync(path.join(payload, file)), file)
   }
+  fs.unlinkSync(path.join(root, 'build/router'))
+  assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /router/)
 })
 
 test('Mac packager rejects unchecked runtimes and names renderer helpers', async t => {
