@@ -52,7 +52,7 @@ PROPERTIES
 )
 ```
 
-Use a private display with Xvfb, xdotool and Node 22. Set DEB to the Linux package. The initial pilot calibrates the package-line pixels using the fixed window size and fonts. Review the compressed XWD frames if changing fonts or display geometry. The baseline VM required `NO_SANDBOX=1` for the test launches. Only use that option for a trusted package and fixture in an isolated test environment.
+Use a private display with Xvfb, xdotool and Node 22. Export DEB with the Linux package path to also record archive size. The reference archive lengths are from the Google Linux tar.gz response (2026.2.3.7) and the 0.1.0 .deb on disk. Their compression and packaging formats differ. The initial pilot calibrates the package-line pixels using the fixed window size and fonts. Review the compressed XWD frames if changing fonts or display geometry. The baseline VM required `NO_SANDBOX=1` for the test launches. Only use that option for a trusted package and fixture in an isolated test environment.
 
 ```sh
 node --test perf/bench.test.cjs

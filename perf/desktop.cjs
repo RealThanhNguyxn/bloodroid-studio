@@ -143,6 +143,7 @@ async function main() {
     const {cold,warm} = trials
     const result = summary({
       installedBytes:[installedBytes],
+      ...(process.env.DEB ? {archiveBytes:[fs.statSync(process.env.DEB).size]} : {}),
       profileBytes:warm.map(t=>t.profileBytes), cacheBytes:warm.map(t=>t.cacheBytes),
       coldSeconds:cold.map(t=>t.startup), warmSeconds:warm.map(t=>t.startup),
       coldIndexSeconds:cold.map(t=>t.index), warmIndexSeconds:warm.map(t=>t.index),
