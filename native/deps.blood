@@ -300,3 +300,143 @@ fn model(s: &str, expected: &str, parent: bool, queue: &mut Vec<&str>) -> &str {
         !dependencies(&nodes,0,queue,!parent) { return "!unsupported or conflicting transitive dependencies"; }
     ancestor
 }
+
+// Keys live in a private flat directory. Escape uppercase letters too, so
+// a case-insensitive macOS filesystem cannot alias two Maven coordinates.
+fn cache_name(coord: &str, ext: &str) -> &str {
+    let mut out = String.new();
+    let mut i: usize = 0;
+    while i < coord.as_bytes().len() {
+        let c = byte(coord,i);
+        if c == 58 { out.push(126 as char); }
+        else {
+            if upper(c) { out.push(33 as char); }
+            out.push(c as char);
+        }
+        i += 1;
+    }
+    out.push_str(ext);
+    out.as_str()
+}
+
+fn central(coord: &str, ext: &str) -> &str {
+    let mut url = String.new();
+    url.push_str("https://repo.maven.apache.org/maven2/");
+    let a = seek(coord,0,58);
+    let b = seek(coord,a+1,58);
+    let artifact = json.slice(coord,a+1,b);
+    let ver = json.slice(coord,b+1,coord.as_bytes().len());
+    let mut i: usize = 0;
+    while i < a {
+        let c = byte(coord,i);
+        if c == 46 { url.push(47 as char); }
+        else { url.push(c as char); }
+        i += 1;
+    }
+    url.push_str(json.cat("/",artifact,"/"));
+    url.push_str(json.cat(ver,"/",artifact));
+    url.push_str(json.cat("-",ver,ext));
+    url.as_str()
+}
+
+fn hash_text(s: &str, n: usize) -> bool {
+    if s.as_bytes().len() != n { return false; }
+    let mut i: usize = 0;
+    while i < n {
+        let c = byte(s,i);
+        if !digit(c) && (c < 97 || c > 102) { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn digest(path: &str, data: &str, legacy: bool) -> &str {
+    let mut argv: Vec<&str> = Vec.new();
+    if sys.mac() {
+        argv.push("/usr/bin/shasum");
+        argv.push("-a");
+        if legacy { argv.push("1"); } else { argv.push("256"); }
+    } else if legacy { argv.push("/usr/bin/sha1sum"); }
+    else { argv.push("/usr/bin/sha256sum"); }
+    if str_len(path) > 0 { argv.push(path); }
+    let res = sys.run(&argv,"",data,5000,8192);
+    if res.code != 0 || res.truncated { return ""; }
+    json.slice(res.out,0,seek(res.out,0,32))
+}
+
+struct Download { status: &str, body: &str }
+
+// Do not follow redirects, read a curl config, or use repository URLs from
+// project/POM data. Capture binary output and the exact final HTTP status.
+fn get(url: &str, limit: i32, deadline: i64) -> Download {
+    let mut args: Vec<&str> = Vec.new();
+    args.push("/usr/bin/curl");
+    args.push("-q");
+    args.push("--silent");
+    args.push("--globoff");
+    args.push("--proto");
+    args.push("=https");
+    args.push("--connect-timeout");
+    args.push("8");
+    args.push("--max-time");
+    args.push("25");
+    args.push("--max-filesize");
+    if limit == 16384 { args.push("16384"); }
+    else if limit == 524288 { args.push("524288"); }
+    else { args.push("16777216"); }
+    args.push("--write-out");
+    args.push("%{http_code}");
+    args.push(url);
+    let timeout = (deadline - sys.now_ms()) as i32;
+    let r = sys.run(&args,"","",timeout,limit+3);
+    let n = r.out.as_bytes().len();
+    if r.code != 0 || r.truncated || n < 3 { return Download { status: "", body: "" }; }
+    Download { status: json.slice(r.out,n-3,n), body: json.slice(r.out,0,n-3) }
+}
+
+fn fetch(url: &str, path: &str, pin: &str, limit: i32, deadline: i64) -> &str {
+    if str_eq(sys.env("BS_DEPS_OFFLINE"),"1") { return "!offline cache miss"; }
+    let mut checksum = get(str_concat(url,".sha256"),16384,deadline);
+    let legacy = str_eq(checksum.status,"404");
+    if legacy { checksum = get(str_concat(url,".sha1"),16384,deadline); }
+    let expected = trim(checksum.body);
+    let size: usize = if legacy { 40 } else { 64 };
+    if !str_eq(checksum.status,"200") || !hash_text(expected,size) {
+        return "!Central checksum unavailable or invalid";
+    }
+    let file = get(url,limit,deadline);
+    if !str_eq(file.status,"200") || str_len(file.body) == 0 { return "!Central download failed"; }
+    let sha = digest("",file.body,false);
+    let check = if legacy { digest("",file.body,true) } else { sha };
+    if !hash_text(sha,64) || !str_eq(check,expected) { return "!Central checksum mismatch"; }
+    if sys.exists(pin) && !str_eq(sys.read(pin,65),sha) { return "!pinned SHA-256 mismatch"; }
+    if !sys.atomic(pin,sha) || !sys.atomic(path,file.body) { return "!cannot write dependency cache"; }
+    ""
+}
+
+// Never trust a stale classpath or skip a damaged file. Re-parse verified
+// POMs even offline and recompute the graph from the current declarations.
+fn cached(dir: &str, coord: &str, ext: &str, deadline: i64, log: &mut String) -> &str {
+    if !pinned(coord) || sys.now_ms() >= deadline { return "!invalid coordinate or resolution limit"; }
+    let name = cache_name(coord,ext);
+    if str_len(name) > 230 { return "!coordinate too long"; }
+    let path = sys.join(dir,name);
+    let pin = str_concat(path,".sha256");
+    if sys.is_link(path) || sys.is_link(pin) || (sys.exists(pin) && !sys.is_file(pin)) {
+        return "!unsafe dependency cache entry";
+    }
+    if sys.exists(path) {
+        let sha = sys.read(pin,65);
+        if !sys.is_file(path) || !hash_text(sha,64) || !str_eq(sha,digest(path,"",false)) {
+            return "!cache integrity failure (remove damaged entry and retry)";
+        }
+        log.push_str("Cache hit ");
+    } else {
+        let limit = if str_eq(ext,".jar") { 16777216 } else { 524288 };
+        let err = fetch(central(coord,ext),path,pin,limit,deadline);
+        if str_len(err) > 0 { return err; }
+        log.push_str("Downloaded ");
+    }
+    log.push_str(json.cat(coord,ext,"\n"));
+    path
+}
