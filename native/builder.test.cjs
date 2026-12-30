@@ -55,6 +55,10 @@ test('trust is explicit, wrapper failures retain status and never return stale A
   assert.equal(result.apk, '')
   assert.ok(result.log.includes(root + ' --console=plain :app:assembleDebug'), result.log)
   assert.match(result.log, /12/)
+  fs.writeFileSync(path.join(root, "gradlew"), "head -c 200000 /dev/zero | tr '\\000' x\necho END\nexit 1\n")
+  const log = build().log
+  assert.ok(log.length <= 65536)
+  assert.ok(log.endsWith("END\n"))
   fs.writeFileSync(path.join(root, 'gradlew'), 'exit 0\n')
   assert.match(build().log, /Missing debug APK/)
   fs.symlinkSync(path.join(root, 'app/src'), path.join(root, 'app/build'))

@@ -43,8 +43,9 @@ pub fn extend(args: &mut Vec<&str>, items: &Vec<&str>) {
 }
 
 pub fn step(args: &Vec<&str>, work: &str) -> &str {
-    let result = sys.run(args, work, "", 120000, 30000);
+    let result = sys.run_tail(args, work, "", 120000, 30000);
     if result.code == 0 { return ""; }
+    if result.timed_out { return str_concat(args[0], " timed out"); }
     let text = json.cat(result.err, "\n", result.out);
     json.cat(json.cat(args[0], " exited with ", int_to_string(result.code)), "\n", text)
 }
