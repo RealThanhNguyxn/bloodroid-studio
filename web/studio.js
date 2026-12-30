@@ -40,7 +40,13 @@ function warn(error) {
 }
 window.onunhandledrejection = e => warn(e.reason)
 async function api(op, args = {}) {
-  return window.bloodroid.request(op, {key:project?.key,...args})
+  const start = op === 'index' ? performance.now() : null
+  const result = await window.bloodroid.request(op, {key:project?.key,...args})
+  if (start !== null) {
+    performance.clearMeasures('bloodroid-index')
+    performance.measure('bloodroid-index', {start})
+  }
+  return result
 }
 
 const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})
