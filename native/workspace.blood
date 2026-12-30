@@ -1,0 +1,73 @@
+// One request per process. The router supplies the trusted project root and
+// key, serializes project switches, and launches the builder for creation.
+mod sys;
+mod json;
+mod files;
+
+fn info(root: &str) -> &str {
+    let dir = files.root_fd(root);
+    if dir < 0 { return json.error("Select a project folder"); }
+    sys.close(dir);
+    let names = files.list(root,false);
+    if names.len() > 10000 { return json.error("Too many files. Open a smaller project folder."); }
+    let mut result = String.new();
+    result.push_str("{\"root\":");
+    result.push_str(json.quote(root));
+    result.push_str(",\"name\":");
+    result.push_str(json.quote(files.basename(root)));
+    result.push_str(",\"key\":");
+    result.push_str(json.quote(sys.env("BS_KEY")));
+    result.push_str(",\"projects\":");
+    result.push_str(json.quote(sys.join(sys.env("HOME"),"BloodroidProjects")));
+    result.push_str(",\"files\":[");
+    let mut i: usize = 0;
+    while i < names.len() {
+        if i != 0 { result.push_str(","); }
+        result.push_str(json.quote(names[i]));
+        i += 1;
+    }
+    result.push_str("]}");
+    result.as_str()
+}
+
+// Keep the original lower-case SHA-256 revisions over exact on-disk bytes.
+// Only system executables receive data over stdin. No user-controlled argv.
+fn revision(text: &str) -> &str {
+    let mut args: Vec<&str> = Vec.new();
+    if sys.mac() {
+        args.push("/usr/bin/shasum");
+        args.push("-a");
+        args.push("256");
+    } else { args.push("/usr/bin/sha256sum"); }
+    let result = sys.run(&args,"/",text,5000,256);
+    if result.code != 0 || str_len(result.out) < 64 { return ""; }
+    sys.slice(result.out,0,64)
+}
+
+fn read(root: &str, path: &str) -> &str {
+    let text = files.read(root,path);
+    if files.failed(text) { return json.error(files.reason(text)); }
+    let digest = revision(text);
+    if str_len(digest) == 0 { return json.error("Cannot determine file revision"); }
+    json.cat("{\"text\":",json.quote(text),json.cat(",\"revision\":",json.quote(digest),"}"))
+}
+
+fn request(op: &str, req: &str) -> &str {
+    if !json.valid(req) || files.failed(files.checked(req)) { return json.error("Invalid request"); }
+    if str_eq(op,"open") {
+        let dir = json.get(req,"root");
+        if !dir.starts_with("/") { return json.error("Use an absolute folder path"); }
+        return info(sys.real(dir));
+    }
+    let root = sys.env("BS_PROJECT");
+    if str_eq(op,"info") || str_eq(op,"refresh") { return info(root); }
+    let path = json.get(req,"path");
+    if !files.valid(path) { return json.error("Choose a supported source file inside the project"); }
+    if str_eq(op,"read") { return read(root,path); }
+    json.error("Unknown operation")
+}
+
+fn main() -> i32 {
+    println_str(request(args_get(1),json.read()));
+    0
+}
