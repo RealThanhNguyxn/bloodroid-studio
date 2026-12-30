@@ -1,0 +1,232 @@
+// Cache only compact declarations, references and diagnostics in the private
+// session directory. File paths are JSON-quoted so tabs and newlines in a
+// filename cannot split a record. Source text never enters the cache.
+struct Input {
+    path: &str,
+    quoted: &str,
+    key: &str,
+    source: bool,
+}
+
+struct Row {
+    path: &str,
+    position: &str,
+    value: &str,
+}
+
+fn until(data: &[u8], start: usize, stop: u8) -> usize {
+    let mut i = start;
+    while i < data.len() && data[i] != stop { i += 1; }
+    i
+}
+
+fn include(path: &str) -> bool {
+    if path.starts_with(".") || files.basename(path).starts_with(".") { return false; }
+    let full = str_concat("/", path);
+    if full.contains("/out/") || full.contains("/generated/") || full.contains("/target/") { return false; }
+    if path.ends_with(".xml") || path.ends_with(".java") || path.ends_with(".kt") { return true; }
+    let dir = sys.parent(sys.parent(path));
+    str_eq(dir, "res") || dir.ends_with("/res")
+}
+
+fn source_file(path: &str) -> bool {
+    if !path.ends_with(".xml") && !path.ends_with(".java") && !path.ends_with(".kt") { return false; }
+    let folder = sys.parent(path);
+    let res = sys.parent(folder);
+    if str_eq(res, "res") || res.ends_with("/res") {
+        let kind = files.basename(folder);
+        if str_eq(kind, "raw") || kind.starts_with("raw-") { return false; }
+    }
+    true
+}
+
+fn scan(root: &str, path: &str, source: bool) -> &str {
+    let text = if source { files.read(root, path) } else { "" };
+    if files.failed(text) {
+        let reason = files.reason(text);
+        let mut msg = reason;
+        if str_eq(reason, "Binary file") { msg = "NUL byte in source"; }
+        if str_eq(reason, "Invalid UTF-8") { msg = "Invalid UTF-8 source"; }
+        if reason.contains("512 KiB") { msg = "Source exceeds 512 KiB"; }
+        return json.cat("\"line\":1,\"column\":1\t!", msg, "\n");
+    }
+    let data = text.as_bytes();
+    let mut facts: Vec<resources.Fact> = Vec.new();
+    resources.scan(&mut facts, path.as_bytes(), data);
+    if source && path.ends_with(".xml") {
+        let err = xml_check.validate(data);
+        if str_len(err.message) > 0 {
+            facts.push(resources.Fact { offset: err.offset, value: str_concat("!Invalid XML: ", err.message) });
+        }
+    }
+    let mut cur = coordinates.origin();
+    let mut records = String.new();
+    let mut i: usize = 0;
+    while i < facts.len() {
+        coordinates.advance(&mut cur, data, facts[i].offset);
+        coordinates.position(&mut records, &cur);
+        records.push('\t');
+        records.push_str(facts[i].value);
+        records.push('\n');
+        i += 1;
+    }
+    records.as_str()
+}
+
+fn append(out: &mut String, path: &str, position: &str) {
+    if out.len() > 0 { out.push(','); }
+    out.push_str("{\"path\":");
+    out.push_str(path);
+    out.push(',');
+    out.push_str(position);
+}
+
+fn problem(out: &mut String, path: &str, position: &str, message: &str) {
+    append(out, path, position);
+    out.push_str(",\"message\":");
+    out.push_str(json.quote(message));
+    out.push('}');
+}
+
+fn collect(body: &str, path: &str, folder: usize, rows: &mut Vec<Row>,
+           keys: &mut String, errors: &mut String) {
+    let data = body.as_bytes();
+    let mut i: usize = 0;
+    while i < data.len() {
+        let tab = until(data, i, 9);
+        let end = until(data, tab, 10);
+        if end == data.len() { break; }
+        let position = json.slice(body, i, tab);
+        let value = json.slice(body, tab + 1, end);
+        i = end + 1;
+        if value.starts_with("!") {
+            problem(errors, path, position, json.slice(value, 1, str_len(value) as usize));
+        } else if value.starts_with("@") || value.starts_with("?") {
+            keys.push_str(value);
+            if value.starts_with("@") {
+                keys.push('\t');
+                keys.push_str(int_to_string(folder as i32));
+            }
+            keys.push('\n');
+            rows.push(Row { path, position, value });
+        }
+    }
+}
+
+fn render(rows: &Vec<Row>, keys: &str, errors: &mut String) -> &str {
+    let status = resources.link(keys.as_bytes()).as_bytes();
+    let mut symbols = String.new();
+    let mut i: usize = 0;
+    while i < rows.len() {
+        let path = rows[i].path;
+        let position = rows[i].position;
+        let name = rows[i].value;
+        if name.starts_with("@") {
+            append(&mut symbols, path, position);
+            symbols.push_str(",\"name\":");
+            symbols.push_str(json.quote(name));
+            symbols.push_str(",\"kind\":");
+            symbols.push_str(json.quote(json.slice(name, 1, until(name.as_bytes(), 1, 47))));
+            symbols.push('}');
+        }
+        if status[i] == 85 {
+            problem(errors, path, position, str_concat("Unresolved resource @", json.slice(name, 1, str_len(name) as usize)));
+        } else if status[i] == 68 {
+            problem(errors, path, position, str_concat("Duplicate resource ", name));
+        }
+        i += 1;
+    }
+    let mut out = String.new();
+    out.push_str("{\"symbols\":[");
+    out.push_str(symbols.as_str());
+    out.push_str("],\"diagnostics\":[");
+    out.push_str(errors.as_str());
+    out.push_str("]}");
+    out.as_str()
+}
+
+// Each snapshot is the manifest (root plus one path/stamp per line), a
+// blank line, the complete JSON response and one blank-terminated block per
+// input. Keep the same traversal order and validate the full key on reuse.
+pub fn index(root: &str) -> &str {
+    let mut stamps: Vec<&str> = Vec.new();
+    let paths = files.list_stamped(root, true, &mut stamps);
+    if paths.len() > 10000 { return json.error("Too many files. Open a smaller project folder."); }
+    let session = sys.env("BS_SESSION");
+    let cache_path = sys.join(session, "analysis-v1");
+    let mut cacheable = session.starts_with("/");
+    let mut manifest = String.new();
+    let mut inputs: Vec<Input> = Vec.new();
+    manifest.push_str(json.quote(root));
+    manifest.push('\n');
+    let mut i: usize = 0;
+    while i < paths.len() {
+        // Stamps follow the full listing, including skipped and raw files.
+        let slot = i;
+        let path = paths[slot];
+        i += 1;
+        if !include(path) { continue; }
+        let source = source_file(path);
+        let stamp = if source && cacheable { stamps[slot] } else { "-" };
+        if str_len(stamp) == 0 { cacheable = false; }
+        let quoted = json.quote(path);
+        let key = json.cat(quoted, "\t", stamp);
+        inputs.push(Input { path, quoted, key, source });
+        manifest.push_str(key);
+        manifest.push('\n');
+    }
+    manifest.push('\n');
+    let cache = if cacheable { sys.read(cache_path, 16777217) } else { "" };
+    let bytes = cache.as_bytes();
+    let mut headers: Vec<&str> = Vec.new();
+    let mut block = bytes.len();
+    if bytes.len() <= 16777216 && cache.ends_with("\n\n") {
+        // A matching manifest already tells us where the result begins.
+        // Parse the individual headers only for partial reuse after edits.
+        if cache.starts_with(manifest.as_str()) {
+            let start = manifest.len();
+            let end = until(bytes, start, 10);
+            if end > start && end < bytes.len() { return json.slice(cache, start, end); }
+        }
+        let first = until(bytes, 0, 10);
+        if str_eq(json.slice(cache, 0, first), json.quote(root)) {
+            i = first + 1;
+            while i < bytes.len() && bytes[i] != 10 {
+                let end = until(bytes, i, 10);
+                headers.push(json.slice(cache, i, end));
+                i = end + 1;
+            }
+            let stop = until(bytes, i + 1, 10);
+            block = stop + 1;
+        }
+    }
+    let mut previous = "";
+    let mut folder: usize = 0;
+    let mut rows: Vec<Row> = Vec.new();
+    let mut keys = String.new();
+    let mut errors = String.new();
+    let mut blocks = String.new();
+    i = 0;
+    while i < inputs.len() {
+        let path = inputs[i].path;
+        let parent = sys.parent(path);
+        // Workspace traversal groups the files of each directory together.
+        if !str_eq(previous, parent) { folder += 1; previous = parent; }
+        let start = block;
+        while block < bytes.len() && bytes[block] != 10 { block = until(bytes, block, 10) + 1; }
+        let hit = i < headers.len() && block < bytes.len() && str_eq(headers[i], inputs[i].key);
+        let body = if hit { json.slice(cache, start, block) } else { scan(root, path, inputs[i].source) };
+        if block < bytes.len() { block += 1; }
+        collect(body, inputs[i].quoted, folder, &mut rows, &mut keys, &mut errors);
+        if cacheable { blocks.push_str(body); blocks.push('\n'); }
+        i += 1;
+    }
+    let result = render(&rows, keys.as_str(), &mut errors);
+    if cacheable && manifest.len() + blocks.len() + (str_len(result) as usize) < 16777216 {
+        manifest.push_str(result);
+        manifest.push('\n');
+        manifest.push_str(blocks.as_str());
+        sys.atomic(cache_path, manifest.as_str());
+    }
+    result
+}

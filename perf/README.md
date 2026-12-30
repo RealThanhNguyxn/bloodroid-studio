@@ -1,70 +1,131 @@
 # Native performance
 
-Use `perf/native.sh` for each standalone Blood tool. On the source snapshots below, the two executables totaled **99,584 bytes** with whole-program LLVM 18 optimization, down from **386,976 bytes** with the seed's `--release`. These sizes exclude the Electron runtime, Python host and build tools.
+## Orbit on Linux
 
-## Reproduce
+The 0.2.0 Linux package opened the Java editor in **252 ms warm** and used **252 MiB idle PSS**. The three warm starts took 507, 252 and 246 ms. All three are included. Compared with 0.1.0, warm startup and idle memory improved, while cold startup, installed size and the resource index regressed. Idle CPU rose by 0.167 percentage points of one core, about 20 ms extra CPU time over 12 seconds.
 
-Run from an integrated checkout on x86-64 Linux. Point `BLOOD_ROOT` at the [pinned jkindrix/blood revision](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) with both `bootstrap` and `runtime/blood-runtime` checked out. The optimized build uses Python 3, `sha256sum`, `opt-18`, `llvm-link-18`, `clang-18` and the system linker. A bootstrap-only checkout or missing LLVM tools selects the seed's regular `--release` path, which still needs the seed's normal build dependencies.
+We measured the packaged Linux x64 app from revision dfb81d6 (SHA-256 08aed9a6536c274a62a8ed51cdc0d06cb6c1d935444b746a9badbfa7fb8658f3 for the .deb) and Android Studio Rabbit 3, 2026.2.3 Patch 1 (AI-262.10968.63.2623.17261753) sequentially on the same VM. The earlier Bloodroid 0.1.0 comparison used the same machine and Orbit sources. Each desktop timing and usage measurement is a median of three trials. Columns on the right show signed changes in 0.2.0, with each reference as the denominator.
+
+| Metric | Android Studio | 0.1.0 | 0.2.0 | vs Studio | vs 0.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Archive bytes | 1,575,850,090 | 99,689,060 | 99,995,324 | -93.65% | +0.31% |
+| Unpacked bytes | 3,748,084,007 | 278,376,302 | 279,489,462 | -92.54% | +0.40% |
+| Warm profile bytes | 370,478,525 | 697,244 | 697,279 | -99.81% | +0.01% |
+| Cache bytes within profile | 357,284,806 | 45,952 | 45,952 | -99.99% | 0.00% |
+| Cold editor, ms | 6,802.78 | 290.24 | 304.60 | -95.52% | +4.95% |
+| Warm editor, ms | 5,263.68 | 286.74 | 251.59 | -95.22% | -12.26% |
+| Idle PSS, MiB | 1,967.23 | 261.34 | 252.15 | -87.18% | -3.52% |
+| Idle CPU, % of one core | 3.832 | 0.417 | 0.583 | -84.78% | +40.01% |
+| Active CPU, % of one core | 64.577 | 5.665 | 5.416 | -91.61% | -4.40% |
+| Cold indexing, ms (different scopes) | 14,070.96 | 9.10 | 23.80 | -99.83% | +161.54% |
+| Warm indexing, ms (different scopes) | 304.88 | 9.50 | 24.10 | -92.10% | +153.68% |
+| Gradle clean, ms | 1,018.78 | 1,031.62 | 1,018.43 | -0.03% | -1.28% |
+| Gradle edit, ms | 804.20 | 804.33 | 788.60 | -1.94% | -1.95% |
+
+**Scope matters.** Android Studio scanned 27,540 files in its first cold scan, including libraries. Bloodroid times the Android resource index request. The scope difference rules out treating the percentage as a comparison of equivalent indexing throughput. Likewise, the Gradle rows measure the same external build with each editor open. These small samples cannot establish a general IDE speed advantage.
+
+### Direct builder
+
+The separate 0.2.0 worker produced a signed APK from the same sources using the standard Java scaffold. It ran with the editor closed, without the custom Gradle tasks. These results include process startup. The full build took **947.82 ms**, the resource edit with DEX reuse **446.76 ms**, and an unchanged APK cache hit **19.20 ms**. Compared with the 0.2.0 external Gradle rows, the first two durations were 6.93% and 43.35% lower. This comparison changes both the build pipeline and the editor state. Every APK passed signature, alignment, package and string checks.
+
+### Packaged analysis worker
+
+The 11 standalone Blood executables totaled 1,440,848 bytes. The 219,896-byte analysis worker ran 31 timed rounds after three warmups on CPU 2, independently of the GUI. Times include process startup and pipe I/O.
+
+| Workload | Median ms | p95 ms |
+| --- | ---: | ---: |
+| Empty Java | 1.18 | 1.75 |
+| Java, 128 methods | 3.03 | 3.13 |
+| XML, 96 views | 3.26 | 3.30 |
+| 256 KiB comment | 2.15 | 2.21 |
+| Project search, 56 hits | 8.11 | 8.20 |
+| 128 layouts, new index session | 13.38 | 13.53 |
+| Same index, cached session | 2.11 | 6.00 |
+
+## Building and measuring the native engine
+
+The standalone build uses the [pinned Blood seed](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) and its runtime sources on Linux x86-64. Set BLOOD_ROOT to that checkout and install LLVM and Clang 18. Run the following from the repository root.
 
 ```sh
-set -eu
-root=${BLOOD_ROOT:-"$PWD/.tools/blood"}
-export BLOOD_RUST_RUNTIME="$root/bootstrap/libblood_runtime_blood.a"
-mkdir -p build/perf
-"$root/bootstrap/seed" build core.blood --no-cache --release -o build/perf/reference.ll
-"$root/bootstrap/seed" build core/android_index.blood --no-cache --release -o build/perf/index.ll
-perf/native.sh "$root" core.blood build/perf/core
-perf/native.sh "$root" core/android_index.blood build/perf/android_index
-taskset -c 2 python3 perf/bench.py --runs 101 build/perf/reference build/perf/core
-taskset -c 2 python3 perf/bench.py --index --runs 101 build/perf/index build/perf/android_index
+perf/native.test.sh
+perf/native.sh "$BLOOD_ROOT" native/analysis.blood build/analysis
+RUNS=31 node perf/bench.cjs build/analysis
 ```
 
-Choose an available CPU in place of 2 or omit `taskset -c 2`. The first executable supplies the reference. The harness checks stdout and stderr byte for byte and compares exit codes on every invocation. The 17 core and five index cases matched, including Unicode, malformed input, duplicate resources and invalid project and workflow requests. Equivalence alone cannot detect a bug shared by both builds. The optimized executables also passed the five engine and four index tests at the measured revisions.
+The helper builds the runtime IR once per output directory. The key covers the seed, runtime sources, and local ABI adapters. The adapters remove duplicate declarations and the runtime entry point, supply missing intrinsics and restore variadic POSIX signatures for Darwin arm64. LLVM internalizes everything except main, removes unused code and runs O2 across modules. Clang links dispatch support from the upstream archive and strips unused sections and symbols. Use BS_EMIT_BC=1 or a .bc destination to stop before linking. Package only executables. The minimal seed release fallback lacks the FFI normalization required by multi-module workers.
 
-## Build choices
+Use Node 22 or newer for the measurements. Each analysis sample includes process creation, request and response pipes and exit. The fixture includes Java and XML editing, a 256 KiB comment, UTF-16 and malformed input checks, a 56-hit search, unsaved edits and 128 layout files. Three warmups precede each timed series. Pass additional executables to rotate their order each round. Every response must match the first executable byte for byte and pass a workload-specific check. The output includes file lengths, raw milliseconds, medians and nearest-rank p95. Pin to an available CPU with taskset for less scheduler noise.
 
-The bootstrap archive places most runtime code in one text section. Section garbage collection alone leaves much of it in the executable. The helper compiles the pinned runtime with the same seed and upstream `build_runtime.py`, then caches the resulting bitcode in the output directory. It makes application symbols local except for `main` before linking the IR to avoid duplicate bootstrap stubs. LLVM can then inline across modules and delete unreachable functions. Clang links remaining dispatch support from the archive, drops unused sections and unneeded shared library references, and strips symbols.
+## Direct Android builds
 
-The pinned seed reports warnings when compiling upstream runtime modules. The helper suppresses this log on success and prints it on failure. A fresh runtime build adds several seconds here. The second tool reuses `.runtime-*.bc` keyed by the seed, runtime sources and upstream script. Package only the resulting executables. Keep compilers, caches and reference builds out of the app. This helper assumes standalone executables with a single exported entry point.
+```sh
+RUNS=3 node perf/builds.cjs build/builder /path/to/standard/Orbit
+```
 
-## Measurements
+Use the standard Java Orbit project (com.example.orbit, Focus timer) with no custom tasks. Set JAVA_HOME, ANDROID_HOME and PATH for the Android toolchain. Use trusted fixtures only. The harness copies sources and Gradle descriptors to a disposable directory, runs the builder with an empty app/build, edits Focus timer to Focus clock for DEX reuse, then repeats the identical build for APK reuse. It checks cache messages, verifies signatures and alignment and inspects package identity and resources outside the timer. Each sample covers a complete native builder request. The first run can include signing key creation. These are separate from external Gradle timings.
 
-Ubuntu 24.04 x86-64, AMD EPYC 9V74, LLVM/Clang 18.1.3, GNU ld 2.42, Python 3.12.3. Measured `core.blood` at Git blob `345fb1543b49` and `core/android_index.blood` at `a02b95e4aa6d`. The driver and children shared CPU 2 on a shared VM. Each sample starts a fresh process and includes pipe I/O, computation and exit. Fixture generation and comparison are outside the timer. Three warmups per executable and workload precede timed rounds with rotating order. The page cache was warm. These measurements exclude editor rendering and host-side parsing.
+## Packaged Linux comparison
 
-Paired run, 101 timed rounds per workload. Times are **median / nearest-rank p95 in ms**. Sizes are file lengths in bytes.
+`orbit.json` contains measured baselines from three launches per condition on one Ubuntu 24.04 x86-64 VM (four AMD EPYC 9V74 vCPUs, 31.3 GiB RAM). The studio series is the fresh rerun following the 0.2.0 measurements. The earlierStudio series preserves the original comparison with 0.1.0. For 0.1.0, warm startup comes from dedicated, frame-confirmed trials. Fresh launches measure startup and activity in the same trial. Each unpacked app size is a single observation. The desktop script compares against these saved runs. On different hardware, use the raw samples and remeasure local baselines before drawing comparisons.
 
-| Executable | Seed release | Whole-program O2 |
-| --- | ---: | ---: |
-| Document core | 191,440 | 47,744 |
-| Android index | 195,536 | 51,840 |
+Create the Java Orbit template with package `com.example.orbit`. Keep a standard copy for direct builds. For the matched Gradle comparison, use another copy with the same six files in `app/src` (5,575 bytes). The driver checks a combined source hash before running. The Gradle fixture uses Ubuntu's SDK 23, Build Tools 29.0.3 and OpenJDK 17 at the paths in `orbit.gradle`. Install the required tools independently. This is a small offline build without the Android Gradle Plugin. Use a separate debug-only keystore and an already available Gradle 8.9 installation and distribution zip.
 
-| Request | Input bytes | Output bytes | Seed release | Whole-program O2 |
-| --- | ---: | ---: | ---: | ---: |
-| Empty Java request | 1 | 0 | 0.661 / 0.762 | 0.591 / 0.705 |
-| Java, 128 methods | 9,598 | 12,122 | 14.903 / 16.552 | 2.784 / 3.611 |
-| XML, 96 views | 13,895 | 11,962 | 5.188 / 6.514 | 1.582 / 1.771 |
-| Search, 56 matches | 259,182 | 850 | 31.621 / 35.431 | 5.461 / 5.661 |
-| One long line comment | 262,147 | 11 | 27.068 / 57.220 | 5.835 / 14.636 |
-| Scan, 128 XML and 128 Java files | 22,893 | 8,776 | 35.135 / 36.196 | 8.870 / 9.221 |
-| Link, 768 resource records | 12,727 | 768 | 32.603 / 34.933 | 7.691 / 8.708 |
+```sh
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME=/usr/lib/android-sdk ANDROID_SDK_ROOT=/usr/lib/android-sdk
+export PATH="$JAVA_HOME/bin:$PATH"
+export GRADLE_USER_HOME=/path/to/benchmark-gradle-home
+# Set ORBIT to a disposable Gradle fixture and ZIP to the local Gradle 8.9 bin zip.
+cp perf/orbit.gradle "$ORBIT/app/build.gradle"
+(
+  cd "$ORBIT" || exit 1
+  printf "rootProject.name = 'Orbit'\\ninclude ':app'\\n" > settings.gradle
+  echo "plugins { id 'base' }" > build.gradle
+  echo "sdk.dir=$ANDROID_HOME" > local.properties
+  cat > gradle.properties <<PROPERTIES
+org.gradle.java.home=$JAVA_HOME
+org.gradle.jvmargs=-Xmx768m -Dfile.encoding=UTF-8
+org.gradle.workers.max=2
+org.gradle.caching=false
+org.gradle.daemon=true
+PROPERTIES
+  gradle --offline wrapper --gradle-distribution-url "file://$ZIP" \
+    --gradle-distribution-sha256-sum d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab
+  keytool -genkeypair -keystore ../debug.keystore -alias androiddebugkey -storepass android \
+    -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname 'CN=Android Debug'
+)
+```
 
-Effective median input throughput on the comment rose from 9.24 to 42.85 MiB/s. This includes input storage and scanning. Search rose from 7.82 to 45.26 MiB/s. Tail latency varied on the shared VM, especially for the comment in this run and search in the sweep below.
+Use a private display with Xvfb, xdotool and Node 22. Export DEB with the Linux package path to also record archive size. The reference archive lengths are from the Google Linux tar.gz response (2026.2.3.7) and the 0.1.0 .deb on disk. Their compression and packaging formats differ. The initial pilot calibrates the package-line pixels using the fixed window size and fonts. Review the compressed XWD frames if changing fonts or display geometry. The baseline VM required `NO_SANDBOX=1` for the test launches. Only use that option for a trusted package and fixture in an isolated test environment.
 
-### Compiler and I/O sweep
+```sh
+node --test perf/bench.test.cjs
+work=$(mktemp -d)
+dpkg-deb -x "$DEB" "$work/app"
+export DISPLAY=:139
+Xvfb "$DISPLAY" -screen 0 1440x960x24 -nolisten tcp -noreset -fbdir "$work" &
+server=$!
+trap 'kill "$server"' EXIT
+sleep 1
+RUNS=3 node perf/desktop.cjs "$work/app" "$ORBIT" "$work/Xvfb_screen0" "$work/results"
+```
 
-Same fixtures and timing method, 41 timed rounds per variant. The bootstrap IR row applies LLVM O2 to the application alone, with the original runtime archive. Whole-program variants use the indicated level in both the LLVM default pipeline and Clang. The unlocked experiment used a temporary single-threaded source copy with `getchar_unlocked` and `putchar_unlocked`.
+- The driver warms Gradle, then launches a new process for every trial. Cold clears the IDE profile. Warm reuses it. OS file caches and Gradle stay warm. Studio retained first-run setup and cleared its IDE cache.
+- Startup ends at the first detected Java package line after selecting MainActivity.java. Five matching rows, a second frame at least 40 ms later and editor text confirm the result. Screen polling is approximately every 15 ms. The original 0.1.0 cold runs used a saved frame check. Small differences can fall within polling noise.
+- Indexing times cover different work. Bloodroid measures its initial Android resource index request including IPC. The 0.1.0 baseline used its local HTTP request. Studio diagnostics span the first scan start through the last index activity, including library work (27,540 files scanned cold). Timings can overlap startup.
+- Warm trials settle for 20 s, focus the editor and rest for 2 s. Each 12 s measurement samples process-tree PSS once per second and divides CPU seconds by elapsed seconds (100% is one core). The activity window uses 120 arrow presses at 10 Hz and must end at Java line 41 in Bloodroid. Studio folds imports, so check actual movement in the screenshots. Shared services outside the tree are excluded.
+- With the IDE still open, the driver runs `./gradlew --offline --console=plain clean :app:assembleDebug`, edits the string, then runs the same command without clean. It verifies both APKs outside the timer. The direct builder and Gradle execute different pipelines and are reported separately.
+- Installed bytes come from `du -sb` of the extracted distribution, excluding the SDK, project and Gradle. Profile bytes include the cache subdirectory. The results directory contains raw records, frames and a summary. The signed percentage is 100 × (new median / baseline median − 1). A negative value means a reduction. With only three runs, p95 is the maximum.
 
-| Core variant | Bytes | Java median / p95 ms | Search median / p95 ms |
-| --- | ---: | ---: | ---: |
-| Seed default | 250,600 | 15.764 / 16.113 | 35.233 / 85.014 |
-| Seed default + GNU strip | 207,824 | 15.778 / 16.145 | 35.360 / 96.875 |
-| Seed -O3 | 230,400 | 14.723 / 14.982 | 31.583 / 71.931 |
-| Seed --release | 191,440 | 14.724 / 14.946 | 31.700 / 69.054 |
-| Bootstrap IR O2 + section GC + strip | 179,144 | 12.113 / 12.289 | 29.064 / 65.811 |
-| Whole-program O2 | 47,744 | 2.641 / 2.747 | 5.386 / 16.567 |
-| Whole-program O3 | 51,840 | 2.558 / 2.622 | 5.222 / 14.363 |
-| Whole-program Os | 43,648 | 2.735 / 2.797 | 5.958 / 13.769 |
-| Whole-program Oz | 43,648 | 2.819 / 2.876 | 6.947 / 23.378 |
-| Whole-program O2 + unlocked stdio | 47,744 | 2.592 / 2.674 | 5.071 / 13.028 |
+### Repeating the Studio half
 
-O2 keeps the core 4,096 bytes smaller than O3 while staying close on median Java and search latency. Os and Oz saved a further 4,096 bytes at the cost of slower median search. The helper leaves stdio unchanged so the build makes no assumptions about stream ownership.
+Use the official Linux distribution with SHA-256 f2f7667e61226e0550d41f3382cd3da68774464b99146d5daa2e744bfda9cad9. Extract it and keep active profiles on the same filesystem as the other IDE. Use the same display dimensions and an identical disposable Gradle Orbit copy. Place the standalone profile in a fresh HOME with XDG_CACHE_HOME, XDG_CONFIG_HOME and XDG_DATA_HOME under it. Copy bin/studio64.vmoptions to STUDIO_VM_OPTIONS, append -Duser.home with that HOME, and set the project's Gradle JVM to the same OpenJDK 17. Complete first-run configuration and Gradle sync outside the timer.
+
+Launch bin/studio with the absolute project directory and MainActivity.java as its two arguments. Capture Date.now() and a monotonic start immediately before spawn. The Studio run used the same display.cjs helpers, with screen.calibrate(660,116) at the first Java line following a successful pilot. Move the disposable profile's cache aside before each cold run. Wait 32 s after the editor appears to capture late index activities. Retain the final cache for warm launches. Apply the warm protocol above, using x=882 and y=322 for editor focus. Save frames before and after activity to check cursor movement. The matched Gradle task runs from the same external environment in both cases.
+
+Run the following on the per-project diagnostic folder below the profile's AndroidStudio2026.2.3 log directory. Supply the epoch milliseconds recorded at launch. Check idea.log for successful cold sync and scan counts. Save diagnostic snapshots before clearing any cache.
+
+
+```sh
+node perf/studio.cjs "$LOG_DIR/indexing-diagnostic/orbit.ID" "$LAUNCH_EPOCH_MS"
+```

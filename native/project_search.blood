@@ -1,0 +1,126 @@
+// Reuse a single KMP prefix table across files. Matching is ASCII case
+// insensitive and otherwise exact UTF-8, as in the original document core.
+fn fold(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { return c + 32; }
+    c
+}
+
+fn prefixes(query: &[u8]) -> Vec<usize> {
+    let mut prefix: Vec<usize> = Vec.new();
+    prefix.push(0);
+    let mut j: usize = 0;
+    let mut i: usize = 1;
+    while i < query.len() {
+        while j > 0 && fold(query[j]) != fold(query[i]) { j = prefix[j - 1]; }
+        if fold(query[j]) == fold(query[i]) { j += 1; }
+        prefix.push(j);
+        i += 1;
+    }
+    prefix
+}
+
+// Trim the containing line, then take at most 200 Unicode scalars.
+fn preview(text: &str, start: usize, end: usize) -> &str {
+    let data = text.as_bytes();
+    let mut left = start;
+    while left > 0 && data[left - 1] != 10 { left -= 1; }
+    let mut right = end;
+    while right < data.len() && data[right] != 10 { right += 1; }
+    while left < right && data[left] <= 32 { left += 1; }
+    while right > left && data[right - 1] <= 32 { right -= 1; }
+    let mut count: usize = 0;
+    let mut i = left;
+    while i < right {
+        if data[i] < 128 || data[i] >= 192 {
+            if count == 200 { break; }
+            count += 1;
+        }
+        i += 1;
+    }
+    json.quote(json.slice(text, left, i))
+}
+
+fn find(out: &mut String, path: &str, text: &str, query: &[u8],
+        prefix: &Vec<usize>, width: usize, prior: usize) -> usize {
+    let data = text.as_bytes();
+    let mut cur = coordinates.origin();
+    let mut count = prior;
+    let mut last_line: usize = 0;
+    let mut snippet: &str = "";
+    let mut i: usize = 0;
+    let mut j: usize = 0;
+    while i < data.len() && count < 200 {
+        let c = fold(data[i]);
+        while j > 0 && fold(query[j]) != c { j = prefix[j - 1]; }
+        if fold(query[j]) == c { j += 1; }
+        i += 1;
+        if j == query.len() {
+            let start = i - j;
+            coordinates.advance(&mut cur, data, start);
+            if last_line != cur.line {
+                snippet = preview(text, start, i);
+                last_line = cur.line;
+            }
+            if count > 0 { out.push(','); }
+            out.push_str("{\"path\":");
+            out.push_str(json.quote(path));
+            out.push(',');
+            coordinates.position(out, &cur);
+            out.push_str(",\"length\":");
+            out.push_str(int_to_string(width as i32));
+            out.push_str(",\"text\":");
+            out.push_str(snippet);
+            out.push('}');
+            count += 1;
+            j = 0;
+        }
+    }
+    count
+}
+
+// Only consult edits for paths discovered in the active workspace. An
+// unsaved empty buffer overrides disk contents too.
+fn source(root: &str, path: &str, edits: &str, keys: &Vec<&str>) -> &str {
+    let mut i: usize = 0;
+    while i < keys.len() {
+        if str_eq(keys[i], path) { return json.get(edits, path); }
+        i += 1;
+    }
+    files.read(root, path)
+}
+
+pub fn search(root: &str, request: &str) -> &str {
+    let query = json.get(request, "query");
+    let edits = json.field(request, "edits");
+    let keys = json.keys(edits);
+    let paths = files.list(root, false);
+    if paths.len() > 10000 { return json.error("Too many files. Open a smaller project folder."); }
+    let valid = str_len(query) > 0 && !query.contains("\n") && !query.contains("\r");
+    let bytes = query.as_bytes();
+    let prefix = prefixes(bytes);
+    let mut units = coordinates.origin();
+    coordinates.advance(&mut units, bytes, bytes.len());
+    let mut size: i64 = 0;
+    let mut skipped: i32 = 0;
+    let mut count: usize = 0;
+    let mut out = String.new();
+    out.push_str("{\"hits\":[");
+    let mut i: usize = 0;
+    while i < paths.len() {
+        if size > 8388608 {
+            skipped += (paths.len() - i) as i32;
+            break;
+        }
+        let path = paths[i];
+        i += 1;
+        let text = source(root, path, edits, &keys);
+        if files.failed(text) { skipped += 1; continue; }
+        size += str_len(text);
+        if size > 8388608 { skipped += 1; continue; }
+        if valid && count < 200 { count = find(&mut out, path, text, bytes, &prefix, units.units, count); }
+    }
+    out.push_str("],\"skipped\":");
+    out.push_str(int_to_string(skipped));
+    out.push('}');
+    out.as_str()
+}

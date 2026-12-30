@@ -13,6 +13,27 @@ local account and machine. The ADB endpoint is loopback-only, so other
 processes on that machine can reach it. The guest gets no outside
 network access, physical USB devices, host mounts or shared clipboard.
 
+## Native Studio integration
+
+The Electron host supplies private `BS_SESSION` and `BS_DATA` directories,
+`BS_BIN` for the compiled workers and `BS_OS` for the host platform. The
+router invokes the Blood `guest` executable with one JSON request on stdin.
+The tools worker manages the optional [guest download](IMAGE.md).
+
+* `guest status` accepts `{}`. The response includes `state`, `component`,
+  `active`, `ok` and up to 32 KiB of runner output in `log`.
+* `guest virtual` accepts an `action` of `start`, `stop` or `status`. A start
+  requires Linux, an idle installer, the provisioned image and QEMU. A
+  private monitor keeps the foreground runner alive between requests.
+  The router lists `@studio` only when the runner reports `ready`.
+* `guest close` ends the session's monitor and runner. The monitor also
+  stops its own child if the session directory disappears. Its stop request,
+  progress, PID and completion files are scoped to the Studio session.
+
+The runner owns the guest lock and the isolated ADB server. The device
+worker uses that server only for explicit Studio guest actions. macOS
+builds support physical devices and report this Linux guest as stopped.
+
 ## Host interface
 
 Use the compiled `build/runner` as a normal user with the private working
@@ -55,6 +76,12 @@ The runner allows 20 minutes for boot. Check `serial.log`, `connect.log`,
 `boot.log` and stderr for startup failures.
 
 ## Maintainer verification
+
+Compile `native/sys_tests.blood` and `native/guest_tests.blood` alongside
+`native/guest.blood`. Run each test executable in a fresh scratch directory.
+These offline tests check binary process I/O, timeouts, cancellation,
+file operations, guest status and rejected startup requests. They do
+not download or start Android.
 
 Studio's build compiles `guest/runner.blood` with its sibling module
 `guest/runner_tests.blood`. To build just this executable from the

@@ -2,88 +2,94 @@
 
 ![Kotlin activity and live XML preview in Electron](kotlin.png)
 
-## Getting started in Studio
+## Create and build an app
 
-The Ubuntu package supplies the Java and Android tools needed to build a
-Java/XML app immediately. Choose **Java** or **Kotlin** when creating a project.
-Both start from the same timer layout, resources and launcher manifest, with
-the activity written in the selected language.
+Choose Java or Kotlin, an app name, an application ID such as
+`org.example.clock` and a new or empty project folder. Studio creates a timer
+activity, XML layout, strings, drawables, manifest and single-module Gradle
+project. Creation works offline. Use the setup panel to install any missing
+tools. Kotlin compilation requires the Kotlin tools. Review the SDK license
+before installing Android SDK components.
 
-For Kotlin, confirm the first download in Studio's setup screen. Studio retrieves
-about 82 MB of Kotlin 2.1.21 compiler and runtime jars from Maven Central and
-D8 from Google Maven (R8 8.7.18). It checks each file's size and pinned SHA-256
-digest before installing it in your user account. Retrying setup reuses verified
-files. Creating or editing a Kotlin project requires no downloads. Once setup
-finishes, the direct build also works offline.
+Only build projects you trust. A Gradle build can execute project code and
+download dependencies. A direct build with declared Maven dependencies may
+contact Maven Central. After a successful build, Studio can deploy the signed
+APK from `app/build/outputs/apk/debug/app-debug.apk`.
 
-Use Studio's Android SDK and Gradle setup for projects with dependencies,
-variants, custom source sets, manifest merging or newer APIs. Review the SDK
-license in Studio before installing those components. Build only projects you
-trust, since Gradle executes project scripts.
+## How Studio chooses a build
 
-## How Studio selects the builder
+For the generated project, Studio uses a native Blood worker and the Android
+tools directly, even when managed Gradle is installed. The generated scripts
+specify Android Gradle Plugin 8.7.3, compile and target SDK 35, minimum SDK 23
+and, for Kotlin, plugin 2.1.21. The direct build uses the platform JAR supplied
+by Studio. Ubuntu's packaged Android 23 platform supports the bundled timer.
+Newer Android APIs require an appropriate platform.
 
-- A project's own Gradle wrapper takes precedence. Otherwise Studio uses its
-  managed Gradle installation for a project with Gradle settings once the SDK
-  and plugin setup is ready. The generated project uses Android Gradle Plugin
-  8.7.3, compile and target SDK 35 and minimum SDK 23. Kotlin projects add the
-  Kotlin Android 2.1.21 plugin. A Gradle build runs `:app:assembleDebug` and
-  may download dependencies. If Gradle fails, Studio reports the failure.
-- Without either Gradle option, Studio builds a single app directly. It reads
-  the manifest and simple Gradle literals for namespace, application ID, API
-  levels and versions. It stages a private manifest, generates resources with
-  `aapt` and compiles sources under `app/src/main/java` and `app/src/main/kotlin`.
-  Kotlin reads Java declarations, including the generated resource IDs. Then
-  `javac` compiles Java against the Kotlin output. Both target Java 8 bytecode.
-  D8 converts Kotlin apps and the Kotlin standard library to DEX. Java apps use
-  D8 or Ubuntu's `dx`. Studio packages assets, aligns and signs the APK, and
-  replaces the previous output only after verification.
+The direct path supports one app, Java and Kotlin under `app/src/main/java` or
+`app/src/main/kotlin`, resources under `res` and files under `assets`. Keep
+the generated Gradle scripts unchanged except for an optional dependency
+block appended to `app/build.gradle`. Either declare [supported Maven class
+JARs](dependencies.md) or put class-only JARs directly in `app/libs` and add
+this exact line.
 
-Direct builds use the installed platform jar. Ubuntu's default Android 23 jar
-lacks newer APIs such as Java streams. D8 may warn about interfaces referenced
-by the Kotlin standard library's stream helpers even for apps that do not use
-them. Use managed Gradle for newer APIs, core library desugaring, or distinct
-namespace and application ID values.
-
-Both paths verify the signature with `apksigner` and read launcher metadata
-from the APK with `aapt`. The output is `app/build/outputs/apk/debug/app-debug.apk`.
-Studio uses Android's standard debug key at `~/.android/debug.keystore`, generating
-it privately when needed. Keep the key outside version control. These builds
-are for local debugging.
-
-## Host integration and tests
-
-The native Blood core supplies template paths. `create_project` writes into
-a new or empty directory. Its optional fourth argument defaults to `"java"`.
-Call the synchronous installer and builder on a worker thread or process.
-
-```python
-from pathlib import Path
-from android_build import create_project, build_project
-
-root = Path.home() / "BloodroidProjects" / "Clock"
-create_project(root, "Clock", "org.example.clock", language="kotlin")
-result = build_project(root)
-print(result["log"])
-if result["ok"]:
-    print(result["apk"], result["package"], result["activity"])
+```groovy
+dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }
 ```
 
-The host calls `tool_setup.configure()` at startup and after setup. For Kotlin,
-`kotlin_tools.ready()` checks local files only. The setup action calls
-`kotlin_tools.install()` after confirmation. Files live under
-`$XDG_DATA_HOME/bloodroid-studio/kotlin/2.1.21` with a default data directory
-of `~/.local/share`. The installer has no system-wide writes.
+A project wrapper takes precedence. For custom scripts, extra debug sources,
+native libraries or unsupported dependencies, Studio uses the wrapper or
+the managed Gradle launcher. It requests `:app:assembleDebug` and expects the
+standard debug output path. If Gradle is unavailable, install it in Studio
+or supply a compatible project wrapper. A failed build returns the error
+without trying another build system. Projects with alternate modules,
+flavor-specific tasks or renamed APK outputs require their own Gradle workflow.
 
-On success, `apk` is absolute, `package` is the built application ID and
-`activity` is the fully qualified launcher name or empty if none is declared.
-On failure, `ok` is false and all three strings are empty. Only deploy from a
-successful result. An older APK may still exist on disk. The runner keeps the
-last 64 KiB of command output and limits the result log to 65,536 characters.
-Gradle gets ten minutes and each SDK tool gets two minutes.
+## Direct compilation and reuse
 
-For contributors, build the native core with `./build.sh` and run
-`python3 -B -m unittest discover -s tests -p test_android_build.py -v` and
-`python3 -B -m unittest discover -s tests -p test_kotlin_tools.py -v`.
-Tests use temporary signing keys and no network. The Kotlin APK test requires
-the verified compiler cache. Tests that depend on missing tools are skipped.
+1. The worker stages a private manifest and runs `aapt` to generate resources
+   and `R.java`. It leaves project sources intact.
+2. The Kotlin compiler reads Java declarations. Then `javac` reads the Kotlin
+   classes. Both target Java 8 bytecode. Libraries go on the compiler
+   classpath and into DEX. Studio uses D8 from the verified R8 distribution
+   or Android build tools, with Ubuntu's `dx` available for Java.
+3. Studio packages the DEX files, aligns the archive and signs it with
+   `~/.android/debug.keystore`. On first use it creates this debug key outside
+   the project. Keep signing keys out of version control. This key is for
+   development only.
+4. The worker verifies the signature and reads the application ID and launcher
+   from the APK before replacing the previous direct build. A failed build
+   may leave an older APK on disk. Deploy only the latest successful result.
+
+Studio checks SHA-256 digests of the direct inputs, including source paths and
+contents, resources, assets, scripts, libraries, tool files and the signing
+key. An **APK cache hit** also requires the signed file to match the verified
+output digest. A **DEX cache hit** reuses a single DEX when the code,
+compiler inputs, generated resource IDs and cached DEX still match. Changing
+a label can reuse DEX while changing a resource ID triggers recompilation.
+A clean build can be forced by removing the project's generated `app/build`
+directory. Cache records are stored under `$BS_DATA/build-cache`. Gradle manages
+its own incremental work.
+
+## Native worker and verification
+
+The router launches `build/builder create` or `build/builder build` with one
+UTF-8 JSON object on stdin. Creation accepts `root`, `name`, `package` and
+`language` (`java` or `kotlin`). A build requires `{"trust":true}` and uses the
+router's absolute `BS_PROJECT` and tool environment. The worker returns
+`ok`, `log`, `apk`, `package` and `activity`. Successful APK paths are absolute.
+Activities are fully qualified or empty when no launcher is declared.
+Failures return empty artifact fields. Gradle gets ten minutes and individual
+build tools get up to two minutes. Diagnostics retain bounded tails of stdout
+and stderr.
+
+From a complete checkout, compile the workers and run the focused tests.
+
+```sh
+./build.sh
+node --test native/builder.test.cjs
+```
+
+Tests use temporary projects and signing keys. The Java APK checks require a
+JDK, Android tools, `unzip` and a platform JAR. Set `BS_ANDROID_JAR` when using
+a platform outside the Ubuntu default. For Kotlin coverage, use the verified
+`BS_KOTLIN_CP`, `BS_KOTLIN_STDLIB` and `BS_R8` paths from Studio's tools worker.

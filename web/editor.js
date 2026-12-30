@@ -484,7 +484,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         else if (mod && !event.shiftKey && (key === 'f' || key === 'h')) openFind(key === 'h')
         else if (key === 'escape' && !find.hidden) closeFind()
         else if (key === 'f3' && query.value) search(event.shiftKey)
-        else if (mod && key === 's') onSave?.()
+        else if (mod && !event.shiftKey && key === 's') onSave?.()
         else if (mod && key === 'a') select(0, text.length)
         else if (mod && (key === 'z' || key === 'y')) history(key === 'z' && !event.shiftKey)
         else if (mod && (key === 'home' || key === 'end')) {

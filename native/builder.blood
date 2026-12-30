@@ -1,0 +1,273 @@
+// One-shot project and APK worker. All paths are absolute unless a child is
+// explicitly given a private build directory as its working directory.
+mod sys;
+mod json;
+mod scaffold;
+mod apk;
+mod build_cache;
+
+fn create_file(path: &str, text: &str) -> bool {
+    sys.mkdirs(sys.parent(path)) && sys.create(path, text)
+}
+
+fn create(req: &str) -> &str {
+    let id = json.get(req, "package");
+    let name = json.get(req, "name");
+    let language = json.get(req, "language");
+    let kotlin = str_eq(language, "kotlin");
+    if !kotlin && str_len(language) > 0 && !str_eq(language, "java") {
+        return json.error("Choose Java or Kotlin");
+    }
+    if !scaffold.valid_id(id, kotlin) {
+        return json.error("Expected an application ID such as com.example.app");
+    }
+    if str_len(scaffold.trim(name)) == 0 || str_len(name) > 1024 || !scaffold.printable(name) {
+        return json.error("Expected a nonempty printable app name");
+    }
+    let mut root = json.get(req, "root");
+    if root.starts_with("~/") {
+        root = sys.join(sys.env("HOME"), json.slice(root, 2, str_len(root) as usize));
+    }
+    if !root.starts_with("/") || !scaffold.printable(root) || str_eq(root,"/") ||
+       sys.is_link(root) || (sys.exists(root) && (!sys.is_dir(root) || sys.list(root).len() != 0)) {
+        return json.error("Choose a new or empty project directory with an absolute path");
+    }
+    let template = sys.join(sys.env("BS_APP"), "template");
+    let activity = if kotlin { "MainActivity.kt" } else { "MainActivity.java" };
+    let java = str_concat("java/", scaffold.replace(id, ".", "/"));
+    let mut paths: Vec<&str> = Vec.new();
+    paths.push("AndroidManifest.xml");
+    paths.push(sys.join(java, activity));
+    paths.push("res/layout/activity_main.xml");
+    paths.push("res/values/strings.xml");
+    paths.push("res/drawable/button.xml");
+    paths.push("res/drawable/panel.xml");
+    let mut files: Vec<&str> = Vec.new();
+    let mut i: usize = 0;
+    while i < paths.len() {
+        let path = paths[i];
+        let mut pos = str_len(path) as usize;
+        while pos > 0 && path.as_bytes()[pos-1] != 47 { pos -= 1; }
+        let file = sys.join(template, json.slice(path, pos, str_len(path) as usize));
+        let text = sys.read(file, 1048576);
+        if str_len(text) == 0 { return json.error(str_concat("Missing template ",file)); }
+        files.push(scaffold.replace(scaffold.replace(text, "{package}", id), "{name}", scaffold.label(name)));
+        i += 1;
+    }
+    let ignore = ".gradle/\nbuild/\nlocal.properties\n*.keystore\n*.jks\n";
+    if !create_file(sys.join(root, ".gitignore"), ignore) ||
+       !create_file(sys.join(root, "settings.gradle"), scaffold.settings()) ||
+       !create_file(sys.join(root, "app/build.gradle"), scaffold.gradle(id, kotlin)) {
+        return json.error("Cannot create project files");
+    }
+    let main_dir = sys.join(root, "app/src/main");
+    i = 0;
+    while i < paths.len() {
+        if !create_file(sys.join(main_dir, paths[i]), files[i]) {
+            return json.error(str_concat("Cannot create ", paths[i]));
+        }
+        i += 1;
+    }
+    "{\"ok\":true}"
+}
+
+fn linked(path: &str, root: &str) -> bool {
+    let mut dir = path;
+    while str_len(dir) > str_len(root) {
+        if sys.is_link(dir) { return true; }
+        dir = sys.parent(dir);
+    }
+    false
+}
+
+fn gradle(root: &str, output: &str, reason: &str) -> &str {
+    let wrapper = sys.join(root, "gradlew");
+    let launcher = sys.env("BS_GRADLE");
+    let mut args = apk.command(launcher);
+    if sys.is_file(wrapper) {
+        if str_len(sys.which(wrapper)) > 0 { args = apk.command(wrapper); }
+        else { args = apk.command("/bin/sh"); args.push(wrapper); }
+    } else if !launcher.starts_with("/") || !sys.is_file(launcher) {
+        return apk.fail(str_concat(reason, "\nProvide gradlew or install Gradle in Studio."));
+    }
+    args.push("--console=plain");
+    args.push(":app:assembleDebug");
+    let result = sys.run_tail(&args, root, "", 600000, 32000);
+    let log = json.cat(result.err, "\n", result.out);
+    if result.timed_out { return apk.fail(str_concat("Gradle timed out\n",log)); }
+    if result.code != 0 {
+        return apk.fail(json.cat("Gradle exited with ",int_to_string(result.code),str_concat("\n",log)));
+    }
+    if linked(output, root) { return apk.fail("Refusing symlink in Gradle output"); }
+    apk.verify(output, str_concat("Gradle :app:assembleDebug\n",log))
+}
+
+fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -> &str {
+    let mut java: Vec<&str> = Vec.new();
+    let mut kt: Vec<&str> = Vec.new();
+    let mut inputs: Vec<&str> = Vec.new();
+    if !apk.gather(src, "", &mut inputs, 0) { return apk.fail("Unsupported symlink or source path"); }
+    let mut i: usize = 0;
+    while i < inputs.len() {
+        let file = inputs[i];
+        if file.starts_with(sys.join(src,"java/")) || file.starts_with(sys.join(src,"kotlin/")) {
+            if file.ends_with(".java") { java.push(file); }
+            if file.ends_with(".kt") { kt.push(file); }
+        }
+        i += 1;
+    }
+    if kt.len() > 0 {
+        let stdlib = sys.env("BS_KOTLIN_STDLIB");
+        if !sys.is_file(stdlib) || str_len(sys.env("BS_KOTLIN_CP")) == 0 ||
+           (!sys.is_file(sys.env("BS_R8")) && str_len(apk.tool("d8")) == 0) {
+            return apk.fail("Install Kotlin tools in Studio before building Kotlin sources");
+        }
+        libs.push(stdlib);
+    }
+    if !sys.is_file(apk.platform()) || str_len(apk.tool("aapt")) == 0 {
+        return apk.fail("Install the Android SDK and build tools in Studio");
+    }
+    let key_error = apk.ensure_key();
+    if str_len(key_error) > 0 { return apk.fail(key_error); }
+    let state = build_cache.snapshot(&inputs, &*libs, kt.len() > 0);
+    let cached = build_cache.reuse_apk(&state, output);
+    if str_len(cached) > 0 { return cached; }
+    let resource_error = apk.resources(src, work, id);
+    if str_len(resource_error) > 0 { return apk.fail(resource_error); }
+    let mut generated: Vec<&str> = Vec.new();
+    if !apk.gather(sys.join(work, "gen"), ".java", &mut generated, 0) {
+        return apk.fail("Invalid generated files");
+    }
+    let key = build_cache.dex_key(&state, &generated);
+    let hit = build_cache.reuse_dex(&state, key, work);
+    if !hit {
+        apk.extend(&mut java, &generated);
+        let compile_error = apk.compile(work, &java, &kt, libs);
+        if str_len(compile_error) > 0 { return apk.fail(compile_error); }
+        let dex_error = apk.dex(work, libs);
+        if str_len(dex_error) > 0 { return apk.fail(dex_error); }
+    }
+    let pack_error = apk.pack(work);
+    if str_len(pack_error) > 0 { return apk.fail(pack_error); }
+    let status = if hit { "DEX cache hit. " } else { "Direct Android build. " };
+    let staged = sys.join(work,"signed.apk");
+    let result = apk.verify(staged, str_concat(status,"Signed and verified debug APK."));
+    if !json.boolval(result,"ok") { return result; }
+    if str_len(state.all) > 0 {
+        let mut current: Vec<&str> = Vec.new();
+        if !apk.gather(src, "", &mut current, 0) ||
+           !str_eq(state.all, build_cache.snapshot(&current, &*libs, kt.len() > 0).all) {
+            return apk.fail("Build inputs changed during compilation. Build again.");
+        }
+    }
+    let digest = build_cache.content(staged);
+    if linked(output,sys.env("BS_PROJECT")) || !sys.rename(staged,output) {
+        return apk.fail("Cannot publish debug APK");
+    }
+    build_cache.save(&state,key,work,result,digest);
+    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"))
+}
+
+// A single trailing declarations block may extend the generated script.
+// The resolver parses the entire block and rejects arbitrary Gradle logic.
+fn dependencies(root: &str, suffix: &str, libs: &mut Vec<&str>, notes: &mut String) -> &str {
+    let local = str_eq(suffix, "dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }");
+    let mut args = apk.command(sys.join(sys.env("BS_BIN"), "deps"));
+    args.push(if local { "local" } else { "resolve" });
+    let child = sys.run(&args, root, "{}", 90000, 262144);
+    if child.code != 0 || child.truncated || !json.valid(child.out) {
+        return "Dependency resolver unavailable or timed out.";
+    }
+    if !json.boolval(child.out, "ok") {
+        let message = json.get(child.out, "log");
+        if str_len(message) > 0 && str_len(message) < 8192 { return message; }
+        return "Unsupported dependencies.";
+    }
+    let jars = json.field(child.out, "jars");
+    if !jars.starts_with("[") { return "Expected library list."; }
+    let log = json.get(child.out, "log");
+    if str_len(log) <= 32768 { notes.push_str(log); }
+    let mut i: usize = 0;
+    loop {
+        let item = json.at(jars, i);
+        if str_len(item) == 0 { break; }
+        let path = json.unquote(item);
+        if !path.starts_with("/") || !path.ends_with(".jar") || path.contains(":") ||
+           !scaffold.printable(path) || sys.is_link(path) || !sys.is_file(path) {
+            return "Unsupported library path.";
+        }
+        libs.push(path);
+        i += 1;
+    }
+    ""
+}
+
+fn supported_sources(src: &str) -> bool {
+    let names = sys.list(src);
+    let mut i: usize = 0;
+    while i < names.len() {
+        let name = names[i];
+        if !str_eq(name, "AndroidManifest.xml") && !str_eq(name, "java") &&
+           !str_eq(name, "kotlin") && !str_eq(name, "res") && !str_eq(name, "assets") &&
+           !name.starts_with(".") { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn build(req: &str) -> &str {
+    if !json.boolval(req, "trust") { return apk.fail("Build requires project trust"); }
+    let root = sys.env("BS_PROJECT");
+    if !root.starts_with("/") || !sys.is_dir(root) { return apk.fail("Open an Android project first"); }
+    let output = sys.join(root, "app/build/outputs/apk/debug/app-debug.apk");
+    if linked(output, root) { return apk.fail("Refusing symlink in APK output path"); }
+    let script = sys.read(sys.join(root, "app/build.gradle"), 131072);
+    let settings = sys.read(sys.join(root, "settings.gradle"), 131072);
+    let src = sys.join(root, "app/src/main");
+    let kotlin = script.contains("org.jetbrains.kotlin.android");
+    let mut id = apk.between(script, "namespace '", "'");
+    let prefix = scaffold.gradle(id, kotlin);
+    let simple = str_eq(settings, scaffold.settings()) && script.starts_with(prefix);
+    let mut suffix = "";
+    if simple { suffix = scaffold.trim(sys.slice(script, str_len(prefix) as usize, str_len(script) as usize)); }
+    if sys.exists(sys.join(root, "gradlew")) || sys.exists(sys.join(root, "build.gradle")) ||
+       sys.exists(sys.join(root,"build.gradle.kts")) || sys.exists(sys.join(root, "buildSrc")) ||
+       sys.exists(sys.join(root,"settings.gradle.kts")) || sys.exists(sys.join(root,"app/build.gradle.kts")) ||
+       sys.exists(sys.join(root,"app/src/debug")) || sys.exists(sys.join(root,"gradle.properties")) ||
+       !supported_sources(src) || (str_len(suffix) > 0 && !suffix.starts_with("dependencies")) ||
+       (!simple && (sys.exists(sys.join(root,"settings.gradle")) || sys.exists(sys.join(root,"app/build.gradle")))) {
+        return gradle(root, output, "Custom Android build requires Gradle.");
+    }
+    if linked(src, root) { return apk.fail("Refusing symlink in source path"); }
+    if !simple {
+        let xml = sys.read(sys.join(src, "AndroidManifest.xml"), 1048576);
+        if !xml.contains("<manifest") { return apk.fail("AndroidManifest.xml line 1: expected <manifest>"); }
+        id = apk.between(xml, "package=\"", "\"");
+    }
+    if !scaffold.valid_id(id, kotlin) { return apk.fail("Missing or invalid Android application ID"); }
+    let mut libs: Vec<&str> = Vec.new();
+    let mut notes = String.new();
+    if str_len(suffix) > 0 {
+        let reason = dependencies(root, suffix, &mut libs, &mut notes);
+        if str_len(reason) > 0 { return gradle(root,output,reason); }
+    }
+    if !sys.mkdirs(sys.parent(output)) { return apk.fail("Cannot create APK output directory"); }
+    let work = apk.temp(sys.join(root, "app/build"));
+    if str_len(work) == 0 { return apk.fail("Cannot stage debug build"); }
+    let result = direct(src, work, id, output, &mut libs);
+    apk.cleanup(work);
+    if json.boolval(result, "ok") && str_len(notes.as_str()) > 0 {
+        return apk.success(str_concat(notes.as_str(),json.get(result,"log")),output,
+                           json.get(result,"package"),json.get(result,"activity"));
+    }
+    result
+}
+
+fn main() -> i32 {
+    let req = json.read();
+    if !json.valid(req) { println_str(json.error("Invalid request")); return 0; }
+    if str_eq(args_get(1), "create") { println_str(create(req)); }
+    else if str_eq(args_get(1), "build") { println_str(build(req)); }
+    else { println_str(json.error("Unknown builder operation")); }
+    0
+}

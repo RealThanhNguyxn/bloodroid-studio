@@ -115,6 +115,9 @@ body.starting > :is(header,main,#dock,footer){display:none}
 .option .tile.guest{color:var(--green);background:#253d39}
 .option .state{font-size:12px;font-weight:500;color:#a4adbf}
 .option .ready{color:var(--green)}
+.option .tile.adb{color:#8cdbeb;background:#253c47}
+.option button{flex:none;min-width:74px;justify-content:center}
+#setup .download-plan{color:#dce6ff;background:#2e3545;padding:12px 14px;border-radius:8px;line-height:1.5}
 #setup{width:min(620px,94vw);background:#21242b;max-height:92vh;overflow:auto}
 #setup .heading{position:sticky;top:0;background:#252932;z-index:1;padding:0 16px 0 22px}
 #setup section{padding:8px 22px 16px}

@@ -41,10 +41,10 @@ The layout and cumulative parsed drawable XML each have a 262,144 UTF-16 code un
 
 ## Browser tests
 
-With Python Playwright and Chromium available, run from the repository root.
+Run this command from the repository root with Node.js, `playwright-core` and its matching Chromium installed.
 
 ```sh
-python3 -B -m unittest discover -s tests -p 'test_preview.py' -v
+node --test tests/preview.test.cjs
 ```
 
-The test harness intercepts browser requests and serves the module from disk without a running server. It checks measured layout geometry, resource precedence, controls, malformed XML recovery and inert markup using fixtures in `tests/preview/`. Python discovery skips these tests when Playwright is absent. The app has no dependency on Playwright.
+The test harness intercepts browser requests and serves the module from disk without a running server. It checks measured layout geometry, resource precedence, controls, malformed XML recovery and inert markup using fixtures in `tests/preview/`. The suite skips if `playwright-core` is unavailable. To use an existing copy, set `PLAYWRIGHT_CORE` to its absolute module path. The app has no dependency on Playwright.

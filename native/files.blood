@@ -1,0 +1,304 @@
+// Source policy shared by workspace and analysis. Directory descriptors pin
+// each ancestor while names are resolved, including newly created folders.
+mod sys;
+
+bridge "C" Files {
+    fn openat(parent: i32, name: *const u8, flags: i32, mode: i32) -> i32;
+    fn mkdirat(parent: i32, name: *const u8, mode: i32) -> i32;
+    fn fstatat(parent: i32, name: *const u8, buf: *mut u8, flags: i32) -> i32;
+    fn fstat(fd: i32, buf: *mut u8) -> i32;
+    fn dup(fd: i32) -> i32;
+    fn memcmp(a: *const u8, b: *const u8, length: i64) -> i32;
+}
+
+// Invalid reads carry a NUL-prefixed reason. Empty text is a valid file.
+pub fn failed(s: &str) -> bool { str_len(s) > 0 && s.as_bytes()[0] == 0 }
+pub fn reason(s: &str) -> &str {
+    if !failed(s) { return ""; }
+    sys.slice(s,1,str_len(s) as usize)
+}
+
+pub fn checked(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut i: usize = 0;
+    let invalid = "\0Invalid UTF-8";
+    while i < b.len() {
+        let c = b[i];
+        i += 1;
+        if c == 0 { return "\0Binary file"; }
+        if c < 128 { continue; }
+        if c < 194 || c > 244 { return invalid; }
+        let n: usize = if c < 224 { 1 } else if c < 240 { 2 } else { 3 };
+        if i+n > b.len() { return invalid; }
+        // Exclude overlong encodings, UTF-16 surrogates and values beyond U+10FFFF.
+        if (c == 224 && b[i] < 160) || (c == 237 && b[i] >= 160) ||
+           (c == 240 && b[i] < 144) || (c == 244 && b[i] >= 144) { return invalid; }
+        let end = i+n;
+        while i < end {
+            if b[i] < 128 || b[i] >= 192 { return invalid; }
+            i += 1;
+        }
+    }
+    s
+}
+
+fn source(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let mut start = bytes.len();
+    while start > 0 && bytes[start-1] != 46 { start -= 1; }
+    if start < 2 || start == bytes.len() || bytes.len()-start > 10 { return false; }
+    let mut ext = String.new();
+    ext.push_str("|");
+    while start < bytes.len() {
+        let mut c = bytes[start];
+        if c >= 65 && c <= 90 { c += 32; }
+        if c < 97 || c > 122 { return false; }
+        ext.push(c as char);
+        start += 1;
+    }
+    ext.push_str("|");
+    "|java|kt|kts|gradle|xml|txt|properties|pro|json|md|aidl|toml|cpp|c|h|blood|yaml|yml|".contains(ext.as_str())
+}
+
+fn allowed(dir: &str) -> bool {
+    str_len(dir) > 0 && !dir.starts_with(".") && !str_eq(dir,"build") &&
+        !str_eq(dir,"node_modules") && !str_eq(dir,"dist") && !str_eq(dir,"__pycache__")
+}
+
+pub fn basename(path: &str) -> &str {
+    let b = path.as_bytes();
+    let mut i = b.len();
+    while i > 0 && b[i-1] != 47 { i -= 1; }
+    sys.slice(path,i,b.len())
+}
+
+pub fn valid(path: &str) -> bool {
+    if failed(checked(path)) { return false; }
+    let b = path.as_bytes();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < b.len() {
+        if b[i] == 47 {
+            if !allowed(sys.slice(path,start,i)) { return false; }
+            start = i+1;
+        }
+        i += 1;
+    }
+    source(sys.slice(path,start,b.len()))
+}
+
+// Linux x86-64 and the two unadorned Darwin stat ABIs.
+fn dir_flags(os: i32) -> i32 {
+    // O_DIRECTORY | O_NOFOLLOW
+    if os == 0 { return 0x30000; }
+    0x100100
+}
+fn mode_index(os: i32) -> usize {
+    if os == 0 { return 12; }
+    if os == 1 { return 4; }
+    2
+}
+fn mode_at(dir: i32, name: &str, os: i32, buf: &mut [u16;128]) -> i32 {
+    let flags: i32 = if os == 0 { 256 } else { 32 };
+    if Files.fstatat(dir,sys.c(name),buf as *mut u8,flags) != 0 { return -1; }
+    buf[mode_index(os)] as i32
+}
+pub fn mode(fd: i32) -> i32 {
+    let mut buf = [0u16;128];
+    if Files.fstat(fd,&mut buf as *mut u8) != 0 { return -1; }
+    buf[mode_index(sys.platform())] as i32
+}
+
+fn descend(fd: i32, path: &str, create: bool, os: i32) -> i32 {
+    let mut dir = fd;
+    let b = path.as_bytes();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while dir >= 0 && i <= b.len() {
+        if i == b.len() || b[i] == 47 {
+            let name = sys.slice(path,start,i);
+            if str_len(name) == 0 || str_eq(name,".") || str_eq(name,"..") {
+                sys.close(dir);
+                return -1;
+            }
+            let part = sys.c(name);
+            let mut next = Files.openat(dir,part,dir_flags(os),0);
+            if next < 0 && create {
+                Files.mkdirat(dir,part,493);
+                next = Files.openat(dir,part,dir_flags(os),0);
+            }
+            sys.close(dir);
+            dir = next;
+            start = i+1;
+        }
+        i += 1;
+    }
+    dir
+}
+
+pub fn root_fd(root: &str) -> i32 {
+    if !root.starts_with("/") || str_len(root) < 2 || failed(checked(root)) { return -1; }
+    let os = sys.platform();
+    let slash = Files.openat(-1,sys.c("/"),dir_flags(os),0);
+    descend(slash,sys.slice(root,1,str_len(root) as usize),false,os)
+}
+pub fn parent_fd(root: &str, path: &str, create: bool) -> i32 {
+    if !valid(path) { return -1; }
+    let dir = root_fd(root);
+    if !path.contains("/") { return dir; }
+    descend(dir,sys.parent(path),create,sys.platform())
+}
+pub fn open_source(dir: i32, name: &str) -> i32 {
+    let os = sys.platform();
+    // Avoid blocking on FIFOs even if a directory entry changes after fstatat.
+    let mut buf = [0u16;128];
+    if (mode_at(dir,name,os,&mut buf) & 0xf000) != 0x8000 { return -1; }
+    let flags: i32 = if os == 0 { 0x20800 } else { 0x104 };
+    let fd = Files.openat(dir,sys.c(name),flags,0);
+    if fd >= 0 && (mode(fd) & 0xf000) != 0x8000 { sys.close(fd); return -1; }
+    fd
+}
+pub fn read_source(fd: i32) -> &str {
+    let size = sys.seek(fd,0,2);
+    if size > 524288 { return "\0Select a text file up to 512 KiB"; }
+    if size < 0 || sys.seek(fd,0,0) != 0 { return "\0Cannot read file"; }
+    let data = sys.read_fd(fd,(size as i32)+1);
+    if str_len(data) != size { return "\0Cannot read file"; }
+    checked(data)
+}
+pub fn read(root: &str, path: &str) -> &str {
+    let dir = parent_fd(root,path,false);
+    if dir < 0 { return "\0Cannot read file"; }
+    let fd = open_source(dir,basename(path));
+    sys.close(dir);
+    if fd < 0 { return "\0Cannot read file"; }
+    let data = read_source(fd);
+    sys.close(fd);
+    data
+}
+
+// An index-cache key only. Workspace saves compare the content digest.
+pub fn stamp(root: &str, path: &str) -> &str {
+    let dir = parent_fd(root,path,false);
+    if dir < 0 { return ""; }
+    let os = sys.platform();
+    let mut buf = [0u16;128];
+    let kind = mode_at(dir,basename(path),os,&mut buf) & 0xf000;
+    sys.close(dir);
+    if kind != 0x8000 { return ""; }
+    fingerprint(&buf,os)
+}
+
+fn fingerprint(buf: &[u16;128], os: i32) -> &str {
+    // Device/inode, size, mtime and ctime. Omit atime, which changes on reads.
+    let digits = "0123456789abcdef".as_bytes();
+    let mut key = String.new();
+    let mut i: usize = 0;
+    while i < 60 {
+        let include = if os == 0 { i < 8 || (i >= 24 && i < 28) || i >= 44 }
+            else if os == 1 { i < 4 || (i >= 20 && i < 40) }
+            else { i < 8 || (i >= 24 && i < 40) || (i >= 48 && i < 52) };
+        if include {
+            let mut n = buf[i] as usize;
+            let mut j = 0;
+            while j < 4 {
+                key.push(digits[n % 16] as char);
+                n /= 16;
+                j += 1;
+            }
+        }
+        i += 1;
+    }
+    key.as_str()
+}
+
+fn before(a: &str, b: &str) -> bool {
+    // Avoid allocating two slice descriptors on every comparison.
+    let left = str_len(a);
+    let right = str_len(b);
+    let n = if left < right { left } else { right };
+    let order = @unsafe { Files.memcmp(a as *const u8,b as *const u8,n) };
+    order < 0 || (order == 0 && left < right)
+}
+
+// Heapsort avoids quadratic work and deep recursion for sorted checkouts.
+fn sift(v: &mut Vec<&str>, start: usize, stop: usize) {
+    let mut i = start;
+    while 2*i+1 < stop {
+        let mut child = 2*i+1;
+        if child+1 < stop && before(v[child],v[child+1]) { child += 1; }
+        if !before(v[i],v[child]) { return; }
+        let tmp = v[i];
+        v[i] = v[child];
+        v[child] = tmp;
+        i = child;
+    }
+}
+fn sort(v: &mut Vec<&str>) {
+    let mut n = v.len();
+    let mut i = n/2;
+    while i > 0 {
+        i -= 1;
+        sift(v,i,n);
+    }
+    while n > 1 {
+        n -= 1;
+        let tmp = v[0];
+        v[0] = v[n];
+        v[n] = tmp;
+        sift(v,0,n);
+    }
+}
+
+fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>,
+        capture: bool, stamps: &mut Vec<&str>) {
+    let mut names = sys.list_fd(Files.dup(dir));
+    sort(&mut names);
+    let mut dirs: Vec<&str> = Vec.new();
+    let assets = resources && (prefix.starts_with("res/") || prefix.contains("/res/"));
+    let mut i: usize = 0;
+    while i < names.len() && result.len() <= 10000 {
+        let name = names[i];
+        i += 1;
+        if failed(checked(name)) { continue; }
+        let mut buf = [0u16;128];
+        let kind = mode_at(dir,name,os,&mut buf) & 0xf000;
+        if kind == 0x4000 && allowed(name) { dirs.push(name); }
+        if kind == 0x8000 && (assets || source(name)) {
+            result.push(str_concat(prefix,name));
+            if capture { stamps.push(fingerprint(&buf,os)); }
+        }
+    }
+    i = 0;
+    while i < dirs.len() && result.len() <= 10000 {
+        let name = dirs[i];
+        let sub = Files.openat(dir,sys.c(name),dir_flags(os),0);
+        if sub >= 0 {
+            let path = str_concat(str_concat(prefix,name),"/");
+            walk(sub,path,resources,os,result,capture,stamps);
+            sys.close(sub);
+        }
+        i += 1;
+    }
+}
+
+fn collect(root: &str, resources: bool, capture: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
+    let mut result: Vec<&str> = Vec.new();
+    let dir = root_fd(root);
+    if dir >= 0 {
+        walk(dir,"",resources,sys.platform(),&mut result,capture,stamps);
+        sys.close(dir);
+    }
+    result
+}
+
+pub fn list(root: &str, resources: bool) -> Vec<&str> {
+    let mut unused: Vec<&str> = Vec.new();
+    collect(root,resources,false,&mut unused)
+}
+
+// Pass an empty vector to receive one stamp per path, including resources.
+// Reuse the no-follow stat above instead of reopening every ancestor.
+pub fn list_stamped(root: &str, resources: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
+    collect(root,resources,true,stamps)
+}

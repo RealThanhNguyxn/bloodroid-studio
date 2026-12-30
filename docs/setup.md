@@ -1,65 +1,59 @@
-# Android tool setup on Ubuntu 24.04 x86_64
+# Studio setup
 
-Install the Bloodroid Studio Debian package and open Studio. The Ubuntu package
-manager supplies the JDK, Android platform and build tools for direct Java/XML
-builds, and ADB. These builds work without a download from Studio.
+Open **Manage tools** on the welcome screen or **Studio setup** in the editor.
+Studio checks the tools already on your computer. The check works offline.
+Choose **Set up** next to the feature you want. Review the missing components
+and estimated download before continuing.
 
-Use Studio's setup panel for optional tools. Choose Kotlin for direct Kotlin/XML
-builds, or install the Android SDK and Gradle for projects using the Android
-Gradle Plugin. Neither choice requires a shell, a separate installer, or a
-change to your login environment.
+## Choose a build path
 
-![Installed and optional components in Studio setup](setup.png)
+- **Java & XML** builds simple Android apps directly. The Ubuntu 24.04 x86_64
+  Debian package includes dependencies for this path. On macOS, Studio looks
+  for an installed JDK and Android SDK, including Android Studio and standard
+  Java installations. If needed, Studio downloads Temurin JDK 17 for Apple
+  Silicon or Intel, Android API 35 and Build Tools 34.0.0.
+- **Kotlin & XML** shares Java's tools. It adds Kotlin 2.1.21 and the compiler
+  dependencies, including D8 8.7.18, about 82 MB in total. The older D8 shipped
+  with Build Tools 34 has trouble reading Kotlin 2.1 metadata.
+- **Gradle compatibility** is optional. Choose it for projects that require
+  Gradle. Studio downloads Gradle 8.9 (136 MB) and fills any gaps in the
+  compatible JDK and SDK. Build Tools 34.0.0 is the
+  [default for Android Gradle Plugin 8.7.3](https://developer.android.com/build/releases/agp-8-7-0-release-notes).
+  Projects may use their own Gradle wrapper and download plugins or dependencies
+  during a trusted build. Studio does not select an old system Gradle.
 
-## Android SDK and Gradle
+**Android Platform Tools** provides ADB for device access. Studio can detect
+ADB separately from the build SDK. If you already have it, Java, Kotlin and
+Gradle setup leave it in place. If you only need a USB connection, Platform
+Tools is a separate download of about 10 MB on Linux or 17 MB on macOS.
+The optional Android 9 virtual device is available on Linux.
 
-1. Review the two agreements shown in Studio. Google publishes separate
-   [download terms](https://developer.android.com/studio/terms?hl=en) and
-   [SDK package terms](https://dl.google.com/android/repository/repository2-3.xml).
-   Declining leaves direct Java builds available.
-2. If you agree to both, confirm each agreement and start the download. Allow
-   about 500 MB for the tool archives plus roughly 200 MB for the Gradle
-   dependency cache. Extraction and local build caches require additional disk
-   space. Keep the network connected until setup reports success.
-3. Build your project normally. Studio activates the tools for its own process
-   and future launches. A project's Gradle wrapper can select its own Gradle
-   version. Other projects may require further dependencies on first build.
+## Review and installation
 
-Studio checks existing Android SDK locations, including the standard Android
-SDK in your home folder. It can reuse a complete API 35 SDK with Platform Tools
-and Build Tools 34.0.0. Otherwise it creates a private SDK with API 35, Platform
-Tools and both 34.0.0 and 35.0.0 Build Tools. Version 34.0.0 is the
-[default for Android Gradle Plugin 8.7.3](https://developer.android.com/build/releases/agp-8-7-0-release-notes).
-Studio uses its own Gradle 8.9 distribution for projects without a wrapper.
-An older system Gradle cannot activate this mode.
+When Google SDK packages are needed, Studio fetches the full
+[download agreement](https://developer.android.com/studio/terms?hl=en) and
+[SDK package agreement](https://dl.google.com/android/repository/repository2-3.xml)
+for review. Standalone ADB setup shows the
+[Platform Tools agreement](https://developer.android.com/tools/releases/platform-tools).
+Only proceed if you agree. Each review applies to one component and expires
+after 15 minutes. A failed or changed review requires a fresh confirmation.
 
-## Storage and downloads
+Studio verifies SHA-256 checksums before installing packages from Google,
+Maven Central, GitHub and the [Gradle distribution service](https://gradle.org/release-checksums/).
+Direct SDK setup extracts the selected packages without downloading or launching
+the Android command-line tools. It never answers license prompts or adds
+license records to another SDK.
 
-Managed tools live under `$XDG_DATA_HOME/bloodroid-studio` or
-`~/.local/share/bloodroid-studio`. Studio keeps its SDK in `android-sdk`,
-Gradle in `gradle-8.9`, and the Gradle cache in `gradle-home`. Direct Kotlin
-tools use a separate `kotlin` directory. Studio leaves existing external SDK
-licenses, system tools, and shell startup files alone.
+## Storage and recovery
 
-- Studio verifies the [Gradle binary distribution](https://gradle.org/release-checksums/)
-  and Google's Linux command-line tools 19.0 archive against pinned SHA-256
-  checksums before extraction. Downloads use Gradle's distribution service
-  and GitHub redirects, and Google's Android repository.
-- Studio checks both agreements against their expected text before display
-  and again before installation. Only an explicit opt-in records the exact
-  SDK package agreement in the new SDK. Google's SDK Manager installs
-  the named stable packages with standard input closed. Studio supplies no
-  answers to further prompts.
-- A bundled Gradle project resolves Android Gradle Plugin 8.7.3, Linux AAPT2,
-  and Kotlin 2.1.21 plugin, compiler and runtime dependencies through Google
-  Maven, Maven Central and the Gradle Plugin Portal. This step runs in a
-  temporary directory without evaluating your project.
+Studio keeps managed tools in your account. On Linux the folder is
+`$XDG_DATA_HOME/bloodroid-studio` or `~/.local/share/bloodroid-studio`.
+On macOS the default is `~/Library/Application Support/bloodroid-studio`.
+Studio passes paths to each build or device operation without changing shell
+startup files. Expand **Installation details** to see detected paths.
 
-## If setup stops
-
-Retry from Studio after a network interruption or disk space error. A retry
-cleans interrupted downloads and can reuse the verified distribution, complete
-SDK and cached dependencies. Studio preserves a replaced, incomplete private
-SDK under a `previous-sdk-` directory. If Google changes the terms or requests
-an additional agreement, setup stops. Check for an updated Studio package
-before trying again.
+Use **Cancel download** to stop an installation. After a connection or disk
+space error, read the log and use **Retry**. Studio reuses complete components
+and verified Kotlin files. Replaced private tool directories are preserved
+with a `.previous-` suffix. If Google changes an agreement and Studio cannot
+verify it, check for a Studio update.

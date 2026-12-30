@@ -1,0 +1,396 @@
+// One request per worker. Only the debugger monitor outlives a request.
+mod sys;
+mod json;
+mod device_text;
+mod device_jdb;
+
+fn cat(a: &str, b: &str, c: &str) -> &str { json.cat(a,b,c) }
+fn q(s: &str) -> &str { json.quote(s) }
+fn session(name: &str) -> &str { sys.join(sys.env("BS_SESSION"), name) }
+
+fn tool(name: &str) -> &str {
+    let key = if name == "adb" { "BS_ADB" } else { "BS_EMULATOR" };
+    let configured = sys.env(key);
+    if configured.starts_with("/") && !sys.which(configured).is_empty() { return configured; }
+    // tools env also prepends its selected platform tools and separate emulator.
+    sys.which(name)
+}
+
+fn argv(program: &str, serial: &str) -> Vec<&str> {
+    let mut v: Vec<&str> = Vec.new();
+    v.push(program);
+    if !serial.is_empty() { v.push("-s"); v.push(serial); }
+    v
+}
+
+fn joined(a: &str, b: &str) -> &str {
+    if a.is_empty() { return b; }
+    if b.is_empty() { return a; }
+    cat(a, "\n", b)
+}
+
+fn problem(r: &sys.Output, name: &str) -> &str {
+    if r.timed_out { return str_concat(name, " timed out."); }
+    if r.truncated { return str_concat(name, " output exceeded the limit."); }
+    if r.code == 0 { return ""; }
+    let detail = joined(device_text.trim(r.out), device_text.trim(r.err));
+    if !detail.is_empty() { return detail; }
+    cat(name, " exited with status ", int_to_string(r.code))
+}
+
+struct Scan {
+    rows: &str,
+    error: &str,
+}
+
+fn scan_error(message: &str) -> Scan { Scan { rows: "[]", error: message } }
+
+fn scan(adb: &str, cwd: &str, wanted: &str) -> Scan {
+    if adb.is_empty() { return scan_error("adb not found. Install Platform Tools to connect a phone."); }
+    let mut args = argv(adb, "");
+    args.push("devices"); args.push("-l");
+    let r = sys.run(&args, cwd, "", 5000, 262144);
+    let err = problem(&r, "adb");
+    if !err.is_empty() { return scan_error(err); }
+    let lines = device_text.split(r.out, true);
+    if lines.len() == 0 || lines[0] != "List of devices attached" {
+        return scan_error(str_concat("Unexpected adb devices response: ", r.out));
+    }
+    let mut rows = String.new();
+    rows.push_str("[");
+    let mut found = 0;
+    let mut status = "";
+    for i in 1..lines.len() {
+        let fields = device_text.split(lines[i], false);
+        if fields.len() < 2 { continue; }
+        let serial = fields[0];
+        let mut state = fields[1];
+        if state == "no" && fields.len() > 2 && fields[2] == "permissions" { state = "no permissions"; }
+        if serial == wanted { found += 1; status = state; }
+        if !wanted.is_empty() { continue; }
+        let mut model = "";
+        for j in 2..fields.len() {
+            let f = fields[j];
+            if f.starts_with("model:") { model = json.slice(f, 6, f.as_bytes().len()); break; }
+        }
+        if rows.len() > 1 { rows.push_str(","); }
+        rows.push_str(cat("{\"serial\":", q(serial), ",\"state\":"));
+        rows.push_str(cat(q(state), ",\"model\":", q(model)));
+        rows.push_str("}");
+    }
+    if !wanted.is_empty() {
+        if found != 1 { return scan_error(cat("Device ", wanted, " is missing or ambiguous.")); }
+        if status != "device" { return scan_error(cat("Device ", wanted, str_concat(" is ", status))); }
+    }
+    rows.push_str("]");
+    Scan { rows: rows.as_str(), error: "" }
+}
+
+fn avds(emulator: &str, wanted: &str) -> Scan {
+    if emulator.is_empty() {
+        if wanted.is_empty() { return scan_error(""); }
+        return scan_error("Android emulator not found.");
+    }
+    let mut args = argv(emulator, "");
+    args.push("-list-avds");
+    let r = sys.run(&args, "", "", 5000, 65536);
+    let err = problem(&r, "emulator");
+    if !err.is_empty() { return scan_error(err); }
+    let mut names = String.new();
+    names.push_str("[");
+    let lines = device_text.split(r.out, true);
+    let mut found = false;
+    for i in 0..lines.len() {
+        let name = lines[i];
+        if !device_text.avd(name) { continue; }
+        if names.len() > 1 { names.push_str(","); }
+        names.push_str(q(name));
+        if name == wanted { found = true; }
+    }
+    if !wanted.is_empty() && !found { return scan_error(str_concat("Unknown Android virtual device: ", wanted)); }
+    names.push_str("]");
+    Scan { rows: names.as_str(), error: "" }
+}
+
+fn inventory() -> &str {
+    let adb = tool("adb");
+    let phones = scan(adb, "", "");
+    let virtuals = avds(tool("emulator"), "");
+    let path = if adb.is_empty() { "null" } else { q(adb) };
+    let mut result = cat("{\"devices\":", phones.rows, ",\"avds\":");
+    result = cat(result, virtuals.rows, cat(",\"adbPath\":", path, ""));
+    let mut errors = "";
+    if !phones.error.is_empty() {
+        errors = q(phones.error);
+        result = cat(result, ",\"adbError\":", errors);
+    }
+    if !virtuals.error.is_empty() {
+        if !errors.is_empty() { errors = str_concat(errors, ","); }
+        errors = str_concat(errors, q(virtuals.error));
+    }
+    cat(result, ",\"errors\":[", str_concat(errors, "]}"))
+}
+
+// The router checks guest readiness. This worker independently requires its
+// private socket and never contacts the physical server for @studio.
+struct Target {
+    adb: &str,
+    serial: &str,
+    cwd: &str,
+    error: &str,
+}
+
+fn select_target(id: &str) -> Target {
+    let adb = tool("adb");
+    let mut serial = id;
+    let mut cwd = "";
+    let mut error = "";
+    if id == "@studio" {
+        let root = sys.env("BS_DATA");
+        cwd = sys.join(root, "guest");
+        serial = "127.0.0.1:15555";
+        if !root.starts_with("/") || !sys.is_socket(sys.join(cwd, "guest-adb.sock")) ||
+           !sys.setenv("HOME", cwd) || !sys.setenv("ADB_SERVER_SOCKET", "localfilesystem:./guest-adb.sock") ||
+           !sys.setenv("ADB_MDNS_AUTO_CONNECT", "0") || !sys.setenv("ADB_LOCAL_TRANSPORT_MAX_PORT", "5554") {
+            error = "Virtual device disconnected";
+        }
+    } else if !device_text.serial(id) {
+        error = "Select a device by serial first.";
+    }
+    if error.is_empty() {
+        let check = scan(adb, cwd, serial);
+        error = check.error;
+    }
+    Target { adb: adb, serial: serial, cwd: cwd, error: error }
+}
+
+fn text(req: &str, key: &str) -> &str {
+    let value = json.field(req, key);
+    if !value.starts_with("\"") { return ""; }
+    json.unquote(value)
+}
+
+fn screen(req: &str) -> &str {
+    let action = text(req, "action");
+    let x = json.field(req, "x");
+    let y = json.field(req, "y");
+    if action == "tap" {
+        if !device_text.number(x, 32767, true) || !device_text.number(y, 32767, true) {
+            return json.error("Invalid tap position");
+        }
+    } else if action != "capture" && action != "home" && action != "back" && action != "wakeup" {
+        return json.error("Invalid screen action");
+    }
+    let t = select_target(text(req, "serial"));
+    if !t.error.is_empty() { return json.error(t.error); }
+    let mut args = argv(t.adb, t.serial);
+    if action == "capture" {
+        args.push("exec-out"); args.push("screencap"); args.push("-p");
+        let r = sys.run(&args, t.cwd, "", 30000, 16777216);
+        if r.code != 0 || r.truncated || !device_text.png(r.out) {
+            if !r.err.is_empty() { return json.error(r.err); }
+            return json.error("Android did not return a supported screenshot");
+        }
+        return cat("{\"image\":\"", device_text.base64(r.out), "\"}");
+    }
+    args.push("shell"); args.push("input");
+    if action == "tap" { args.push("tap"); args.push(x); args.push(y); }
+    else {
+        args.push("keyevent");
+        if action == "home" { args.push("KEYCODE_HOME"); }
+        if action == "back" { args.push("KEYCODE_BACK"); }
+        if action == "wakeup" { args.push("KEYCODE_WAKEUP"); }
+    }
+    let result = sys.run(&args, t.cwd, "", 30000, 65536);
+    let err = problem(&result, "adb input");
+    if !err.is_empty() { return json.error(err); }
+    "{}"
+}
+
+bridge "C" DeviceOS {
+    fn usleep(micros: i32) -> i32;
+}
+
+fn result(ok: bool, log: &str, artifact: &str) -> &str {
+    let flag = if ok { "true" } else { "false" };
+    let mut s = cat("{\"ok\":", flag, str_concat(",\"log\":", q(log)));
+    if !artifact.is_empty() {
+        s = cat(s, ",\"apk\":", q(text(artifact,"apk")));
+        s = cat(s, ",\"package\":", q(text(artifact,"package")));
+        s = cat(s, ",\"activity\":", q(text(artifact,"activity")));
+    }
+    str_concat(s, "}")
+}
+
+fn start_avd(name: &str) -> &str {
+    if !device_text.avd(name) { return result(false, "Invalid AVD name.", ""); }
+    let emulator = tool("emulator");
+    let check = avds(emulator, name);
+    if !check.error.is_empty() { return result(false, check.error, ""); }
+    let mut args = argv(emulator, "");
+    args.push("-avd"); args.push(name);
+    let log = session("device-emulator.log");
+    let pid = sys.start(&args, "", log);
+    if pid < 1 { return result(false, "Could not launch the Android emulator.", ""); }
+    DeviceOS.usleep(300000);
+    let running = sys.alive(pid);
+    let details = sys.tail(log, 4096);
+    sys.remove(log);
+    if !running { return result(false, joined("Emulator exited.", details), ""); }
+    result(true, cat("Starting ", name, cat(" (PID ", int_to_string(pid), "). Refresh devices after boot.")), "")
+}
+
+// Only fixed command words and validated identifiers use this helper. No
+// shell or command substitution. Paths are always separate argv entries.
+fn adb_cmd(t: &Target, command: &str, ms: i32) -> sys.Output {
+    let mut args = argv(t.adb, t.serial);
+    let words = device_text.split(command, false);
+    for i in 0..words.len() { args.push(words[i]); }
+    sys.run(&args, t.cwd, "", ms, 2097152)
+}
+
+fn output(r: &sys.Output) -> &str {
+    joined(device_text.trim(r.out), device_text.trim(r.err))
+}
+
+fn confirms(s: &str, install: bool) -> bool {
+    let lines = device_text.split(s, true);
+    for i in 0..lines.len() {
+        if install && lines[i] == "Success" { return true; }
+        if !install && lines[i].starts_with("Status:") {
+            return device_text.trim(json.slice(lines[i], 7, lines[i].as_bytes().len())) == "ok";
+        }
+    }
+    false
+}
+
+fn deploy(t: &Target, apk: &str, component: &str) -> Scan {
+    let mut args = argv(t.adb, t.serial);
+    args.push("install"); args.push("-r"); args.push(apk);
+    let install_ms = if t.cwd.is_empty() { 120000 } else { 480000 };
+    let install = sys.run(&args, t.cwd, "", install_ms, 1048576);
+    let install_err = problem(&install, "adb install");
+    if !install_err.is_empty() { return scan_error(install_err); }
+    let log = output(&install);
+    if !confirms(log, true) { return scan_error(joined(log, "ADB did not confirm installation.")); }
+    let start_ms = if t.cwd.is_empty() { 30000 } else { 90000 };
+    let launch = adb_cmd(t, str_concat("shell am start -W -n ", component), start_ms);
+    let launch_err = problem(&launch, "am start");
+    if !launch_err.is_empty() { return scan_error(joined(log, launch_err)); }
+    let details = output(&launch);
+    if !confirms(details, false) {
+        return scan_error(joined(joined(log, details), "Android did not confirm launch."));
+    }
+    Scan { rows: joined(log, details), error: "" }
+}
+
+fn attach(t: &Target, pid: &str, log: &str, artifact: &str) -> &str {
+    // Some ADB versions stream JDWP process changes instead of exiting after
+    // the first batch. A timeout is usable only with an exact reported PID.
+    let jdwp = adb_cmd(t,"jdwp",2000);
+    let pids = device_text.split(jdwp.out,false);
+    let mut found = false;
+    for i in 0..pids.len() { if pids[i] == pid { found = true; } }
+    if !found || jdwp.truncated || (jdwp.code != 0 && !jdwp.timed_out) {
+        return result(false,joined(log,cat("PID ",pid," is not listed by adb jdwp. Run a debuggable build.")),artifact);
+    }
+    let forwards = adb_cmd(t,"forward --list",5000);
+    let err = problem(&forwards,"adb forward");
+    if !err.is_empty() { return result(false,joined(log,err),artifact); }
+    let mut port = device_jdb.find(forwards.out,t.serial,pid,"");
+    let mut owned = "";
+    let mut label = "Existing JDWP forward for PID ";
+    if port.is_empty() {
+        let forward = adb_cmd(t,str_concat("forward --no-rebind tcp:0 jdwp:",pid),5000);
+        let failure = problem(&forward,"adb forward");
+        if !failure.is_empty() { return result(false,joined(log,failure),artifact); }
+        port = device_text.trim(forward.out);
+        if !device_text.number(port,65535,false) {
+            return result(false,joined(log,"ADB did not return a valid JDWP port."),artifact);
+        }
+        label = "JDWP forward ready for PID ";
+        owned = pid;
+    }
+    let error = device_jdb.attach(t.adb,t.serial,t.cwd,owned,port);
+    if !error.is_empty() { return result(false,joined(log,error),artifact); }
+    result(true,joined(log,cat(label,pid,str_concat(". Attach with jdb -attach localhost:",port))),artifact)
+}
+
+fn execute(req: &str) -> &str {
+    let action = text(req, "action");
+    if action == "emulator" { return start_avd(text(req, "avd")); }
+    if action != "run" && action != "stop" && action != "logcat" && action != "debug" {
+        return json.error("Unknown device action");
+    }
+    let artifact = sys.read(session("artifact.json"), 4194304);
+    if !json.valid(artifact) || !json.boolval(artifact, "ok") {
+        return json.error("Build or run the app first");
+    }
+    if action == "debug" && sys.which("jdb").is_empty() { return result(false,"JDB not found. Install a JDK first.",artifact); }
+    let package = text(artifact,"package");
+    if !device_text.java_name(package, true) {
+        return result(false, "Invalid or missing application package.", artifact);
+    }
+    let t = select_target(text(req, "serial"));
+    if !t.error.is_empty() { return result(false, t.error, artifact); }
+    if action != "logcat" && !device_jdb.close() { return result(false,"Could not close debugger",artifact); }
+    if action == "stop" {
+        let stop = adb_cmd(&t, str_concat("shell am force-stop --user current ",package), 5000);
+        let err = problem(&stop,"am force-stop");
+        if !err.is_empty() { return result(false, err, artifact); }
+        let details = output(&stop);
+        if !details.is_empty() { return result(false, details, artifact); }
+        return result(true,cat("Stopped ", package, cat(" on ", t.serial, ".")),artifact);
+    }
+    let mut log = "";
+    if action == "run" || action == "debug" {
+        let component = device_text.component(package,text(artifact,"activity"));
+        if component.is_empty() { return result(false,"Invalid or missing launcher activity.",artifact); }
+        let apk = text(artifact,"apk");
+        if !apk.starts_with("/") || !apk.ends_with(".apk") || !sys.is_file(apk) {
+            return result(false,"APK not found. Build the app first.",artifact);
+        }
+        let deployed = deploy(&t, apk, component);
+        if !deployed.error.is_empty() { return result(false, deployed.error,artifact); }
+        log = deployed.rows;
+        if action == "run" { return result(true,log,artifact); }
+    }
+    let find = adb_cmd(&t,str_concat("shell pidof ", package),5000);
+    let pid = device_text.trim(find.out);
+    if find.code != 0 || find.truncated || !device_text.number(pid,2147483647,false) {
+        return result(false,joined(log,joined(cat("Expected one running process for ",package,". Run the app first."),output(&find))),artifact);
+    }
+    if action == "debug" { return attach(&t,pid,log,artifact); }
+    let logs = adb_cmd(&t,str_concat("logcat -d -t 300 -v threadtime --pid=",pid),5000);
+    let err = problem(&logs,"adb logcat");
+    if !err.is_empty() { return result(false,err,artifact); }
+    let lines = device_text.trim(logs.out);
+    if lines.is_empty() { return result(true,cat("No recent logs for ",package,cat(" (PID ",pid,").")),artifact); }
+    result(true,lines,artifact)
+}
+
+fn dispatch(op: &str, req: &str) -> &str {
+    if op == "debug" { return device_jdb.message(req); }
+    if op == "close" {
+        if !device_jdb.close() { return json.error("Could not close debugger"); }
+        sys.remove(session("jdb.log"));
+        return "{\"ok\":true}";
+    }
+    if op == "execute" { return execute(req); }
+    if op == "devices" { return inventory(); }
+    if op == "screen" { return screen(req); }
+    json.error("Unknown device operation")
+}
+
+fn main() -> i32 {
+    if !sys.env("BS_SESSION").starts_with("/") { println_str(json.error("Missing Studio session")); return 0; }
+    if args_count() == 7 && args_get(1) == "--jdb-monitor" { return device_jdb.monitor(); }
+    if args_count() != 2 { println_str(json.error("Missing device operation")); return 0; }
+    let req = json.read();
+    if !json.valid(req) || !device_text.trim(req).starts_with("{") {
+        println_str(json.error("Invalid device request"));
+    } else {
+        println_str(dispatch(args_get(1), req));
+    }
+    0
+}

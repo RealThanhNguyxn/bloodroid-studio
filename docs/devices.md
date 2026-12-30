@@ -34,78 +34,42 @@ The Ubuntu package includes ADB. The [Mac preview](../packaging/macos/README.md)
 
 For USB, enable USB debugging and approve the host on the device. For an
 emulator, select an existing AVD and start it, then refresh after boot.
-`devices()` returns one `{serial, state, model}` record per ADB transport.
-A missing model is an empty string. Only a unique serial in the `device`
-state can receive actions. Offline and unauthorized devices remain visible.
-Every action checks the current list and uses `adb -s SERIAL`.
-Studio shows serial numbers for identical models in the toolbar. When a
-selected phone disconnects, choose a target again. Studio will keep the
-selection empty even if another phone is already connected.
 
-`avds()` returns names from `emulator -list-avds`, or an empty list if
-the emulator is absent. Discovery command failures raise `RuntimeError`.
-`start_avd(name)` rechecks the list before launching `emulator -avd NAME`.
-It reports startup errors within 300 ms and otherwise returns the new PID.
-The AVD can still fail to boot. Check the device list before deploying.
+Studio shows every ADB transport, including offline and unauthorized devices. When several online devices share a model, the selector adds each serial. Select a target explicitly if more than one device is ready or the selected device disconnects. Each action checks for exactly one online match before sending `adb -s SERIAL`. Studio never selects a replacement phone after a disconnection.
 
-## Host calls
+To use an existing virtual device, choose its name in Devices. Studio verifies the name against `emulator -list-avds` before starting it. A successful start reports a process ID. Wait for Android to finish booting before deploying.
 
-Call these synchronous functions on a worker thread. SDK commands have a
-five-second timeout by default. Installation allows 120 seconds and launch
-allows 30 seconds. A timeout ends the local command. Check device state
-before retrying, as an in-progress operation can still finish on Android.
+## Running and debugging
 
-`device_action(action, serial, apk="", package="", activity="")` and
-`start_avd(name)` return `{"ok": bool, "log": str}`. Use the package and
-launcher from the same build as the supplied APK.
+- **Run** installs the last successful build with `adb install -r`. This can replace an existing installation. Studio checks for installation success and starts the launcher with `am start -W`. If launch fails, the APK stays installed.
+- **Stop** force-stops the selected package for the current Android user.
+- **Logcat** displays up to 300 recent entries for the running app's main process. The worker requires exactly one matching PID and leaves device logs intact.
+- **Debug** installs and launches a debuggable build, checks its PID in `adb jdwp`, then attaches the JDK debugger. Watch the Debug console for connection status and any JDK errors. Choose **Breakpoint here** in a Java source file, then trigger that code in the app. Use **threads**, **where**, **locals**, **step**, **next**, and **cont** to inspect and continue execution. Choose **exit** to detach.
 
-- **Run** (`run`) installs the APK with `-r`, which can replace an existing
-  installation. It checks for install success before starting the launcher
-  with `am start -W`. Supply an activity such as `.MainActivity` or
-  `com.example.demo.MainActivity`. If launch fails, the APK remains installed.
-- **Stop** (`stop`) force-stops the package for the current Android user.
-- **Logcat** (`logcat`) requests a snapshot of up to 300 recent entries,
-  filtered by the running app's main PID. It leaves log buffers intact.
-  Logcat and Debug require a single matching `pidof PACKAGE` result.
-  Secondary processes and previous runs are outside this filter.
-- **Debug** (`debug`) deploys the supplied APK as for Run, then prepares a
-  JDWP endpoint. Omit the APK to target an already running app without
-  installing or relaunching it.
+The debugger reuses an existing matching TCP forward when possible. Otherwise it requests an unused port with `forward --no-rebind tcp:0 jdwp:PID`. A Blood monitor owns JDB and its input pipe. When the debugger exits, the monitor checks that the original serial, port and JDWP target still match before removing a forward it created. Existing forwards stay in place. The console returns the latest 64 KiB of output.
 
-## Attach a debugger
+Device discovery normally allows five seconds per SDK command. Installation allows 120 seconds and launch allows 30 seconds. The Linux guest has longer limits of 480 and 90 seconds respectively. A timeout ends the local command. Check the device before retrying because Android may still finish the operation.
 
-Use a debuggable build. Debug checks the PID against `adb jdwp` and reuses a
-matching TCP forward for that device and PID. Otherwise ADB picks an unused
-port with `forward --no-rebind tcp:0 jdwp:PID`. The device module
-returns `jdb -attach localhost:PORT` in the success log for both new and
-reused forwards. The host can use this endpoint for an interactive console.
-To attach manually with a local ADB server, run that command from a JDK
-when no other debugger is attached. The app keeps running while you attach.
-A successful device action confirms the forward is ready.
+## Native worker
 
-Studio detaches and removes its own forwards on exit. For a manual integration with the system ADB server, disconnect the debugger when done. For a newly created forward, run the
-specific `adb -s SERIAL forward --remove tcp:PORT` command shown in the log.
-Existing forwards are left alone. After an app restart the PID can change,
-so request Debug again.
+The router calls `build/device OP` with a single JSON object on stdin. The worker returns a single JSON object on stdout. The router supplies a private `BS_SESSION`, absolute binary and data directories (`BS_BIN` and `BS_DATA`), and tool locations from the native tools worker. SDK executables run directly with individual arguments.
 
-## Verify
+| Operation | Request and response |
+|---|---|
+| `devices` | Returns `devices` with serial, state and model, plus `avds`, `adbPath`, optional `adbError`, and `errors`. The router adds guest state. |
+| `execute` | Takes `action` and `serial` for run, stop, logcat and debug. The worker reads APK metadata from the router's `artifact.json`. Emulator startup takes `action` equal to `emulator` and an `avd` name. Results include `ok` and `log`. |
+| `screen` | Takes a serial and `capture`, `tap` with integer x and y, `back`, `home` or `wakeup` as the action. Capture returns a base64 PNG in `image`. |
+| `debug` | Takes a `command` string. Use the empty string to poll for `active` and `log`. Only the debugger controls above, suspend, resume and `stop at CLASS:LINE` are allowed. |
+| `close` | Ends the workspace debugger during project changes and shutdown. |
 
-Run the isolated fixture suite on a POSIX host from the repository root.
+The Linux guest uses the private socket in `BS_DATA/guest` and the serial `127.0.0.1:15555` internally. Requests for `@studio` fail if that socket is missing.
+
+## Verification
+
+After building the native workers, run the device fixtures from the repository root.
 
 ```sh
-python3 -B -m unittest discover -s tests -p test_devices.py -v
+node --test tests/native-device.test.cjs
 ```
 
-For a read-only check against your installed SDK, run
-
-```sh
-python3 -B -c 'import devices; print(devices.devices(), devices.avds())'
-```
-
-## USB workflow verification
-
-Run `python3 -m unittest discover -s tests -p test_usb.py` for isolated path, permission, download and consent checks. The optional Playwright case in `tests/test_studio.py` exercises the complete UI with a temporary executable and fixture agreement. It covers a missing installation, a disabled confirmation button, the refresh after setup, an unauthorized phone, an offline phone, a connected target and disconnection.
-
-The Mac renderer also ran under Linux Electron with the Linux Python and Blood binaries. It loaded the live Google Platform Tools agreement without accepting it. Adding a real Linux ADB binary to an incomplete managed SDK while Studio was running made the next refresh find it. Against an isolated Android-x86 guest, Studio automatically switched from offline to connected and captured Android’s boot screen. This used loopback ADB. Physical USB on macOS and Google’s Mac binaries still need native testing.
-
-![Live Android guest reached through the partial SDK and displayed by Studio](usb-transport.png)
+The tests use temporary files and local ADB and emulator fixtures. With a JDK installed, they also attach JDB to a short-lived Java process on loopback and check a breakpoint, local variables, stepping and exit. The suite needs no physical phone or SDK download.

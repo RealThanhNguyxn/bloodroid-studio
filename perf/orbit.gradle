@@ -1,0 +1,95 @@
+// Offline benchmark build. Use Ubuntu's real Android SDK 23 and Build Tools 29.0.3.
+// No Android Gradle Plugin or network dependency.
+plugins { id 'base' }
+
+def sdk = file('/usr/lib/android-sdk')
+def tools = new File(sdk, 'build-tools/29.0.3')
+def platform = new File(sdk, 'platforms/android-23/android.jar')
+def jdkBin = '/usr/lib/jvm/java-17-openjdk-amd64/bin'
+def work = file('build/intermediates/debug')
+def gen = file('build/generated/debug')
+def manifest = file('src/main/AndroidManifest.xml')
+def res = file('src/main/res')
+def classes = file('build/classes/debug')
+def resources = new File(work, 'resources.ap_')
+def dex = new File(work, 'classes.dex')
+def unsigned = new File(work, 'unsigned.apk')
+def aligned = new File(work, 'aligned.apk')
+def output = file('build/outputs/apk/debug/app-debug.apk')
+def key = rootProject.file('../debug.keystore')
+
+tasks.register('stageDebugManifest', Copy) {
+    from manifest
+    into new File(work, 'manifest')
+    filter { line -> line.replace('<manifest ', '<manifest package="com.example.orbit" ') }
+}
+
+tasks.register('processDebugResources', Exec) {
+    dependsOn 'stageDebugManifest'
+    inputs.file(new File(work, 'manifest/AndroidManifest.xml'))
+    inputs.dir(res)
+    inputs.file(platform)
+    outputs.file(resources)
+    outputs.dir(gen)
+    doFirst { gen.mkdirs() }
+    commandLine new File(tools, 'aapt'), 'package', '-f', '--debug-mode',
+        '--version-code', '1', '--version-name', '1.0',
+        '-M', new File(work, 'manifest/AndroidManifest.xml'), '-I', platform,
+        '-S', res, '-J', gen, '-F', resources
+}
+
+tasks.register('compileDebugJavaWithJavac', JavaCompile) {
+    dependsOn 'processDebugResources'
+    source fileTree('src/main/java'), fileTree(gen)
+    classpath = files()
+    destinationDirectory.set(classes)
+    sourceCompatibility = '1.8'
+    targetCompatibility = '1.8'
+    options.bootstrapClasspath = files(platform)
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+    options.incremental = true
+}
+
+tasks.register('dexDebug', Exec) {
+    dependsOn 'compileDebugJavaWithJavac'
+    inputs.dir(classes)
+    outputs.file(dex)
+    environment 'PATH', jdkBin + ':' + System.getenv('PATH')
+    commandLine new File(tools, 'dx'), '--dex', "--output=$dex", classes
+}
+
+tasks.register('packageDebug', Exec) {
+    dependsOn 'dexDebug', 'processDebugResources'
+    inputs.files(dex, resources)
+    outputs.file(unsigned)
+    workingDir work
+    doFirst { java.nio.file.Files.copy(resources.toPath(), unsigned.toPath(),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+    commandLine new File(tools, 'aapt'), 'add', unsigned, 'classes.dex'
+}
+
+tasks.register('alignDebug', Exec) {
+    dependsOn 'packageDebug'
+    inputs.file(unsigned)
+    outputs.file(aligned)
+    commandLine new File(tools, 'zipalign'), '-f', '4', unsigned, aligned
+}
+
+tasks.register('signDebug', Exec) {
+    dependsOn 'alignDebug'
+    inputs.files(aligned, key)
+    outputs.file(output)
+    doFirst { output.parentFile.mkdirs() }
+    environment 'PATH', jdkBin + ':' + System.getenv('PATH')
+    commandLine new File(tools, 'apksigner'), 'sign', '--ks', key,
+        '--ks-key-alias', 'androiddebugkey', '--ks-pass', 'pass:android',
+        '--out', output, aligned
+}
+
+tasks.register('assembleDebug') {
+    group = 'build'
+    description = 'Build the signed Orbit debug APK with Ubuntu Android SDK tools'
+    dependsOn 'signDebug'
+}
+tasks.named('assemble') { dependsOn 'assembleDebug' }
