@@ -29,12 +29,12 @@ function screen(file) {
     }
     return result
   }
-  function calibrate() {
+  function calibrate(x=483, centerY=188) {
     const image = mask()
     // First Java package line on the fixed 1360x880 window.
     const rows = []
-    for (let y=182; y<=192; ++y) {
-      const start = (y-52)*1070 + (483-240)
+    for (let y=centerY-6; y<=centerY+4; ++y) {
+      const start = (y-52)*1070 + (x-240)
       const row = image.subarray(start,start+118)
       if (row.reduce((n,v)=>n+v,0)>8) rows.push(row)
     }

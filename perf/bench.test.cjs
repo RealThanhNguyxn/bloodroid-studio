@@ -22,3 +22,17 @@ test('compare medians to each saved baseline with the baseline as denominator', 
   assert.equal(rows.warmSeconds.studio.changePct.toFixed(3),'-94.873')
   assert.equal(rows.cleanSeconds.studio.changePct.toFixed(2),'0.74')
 })
+
+test('Studio activity interval includes gaps and excludes previous launches', () => {
+  const { indexing } = require('./studio.cjs')
+  function event(start,end,isCancelled=false) {
+    const timestamp = ms => '2026-12-30T00:00:00.'+ms+'Z'
+    return {type:'Scanning',projectIndexingActivityHistory:{projectName:'Orbit',
+      times:{updatingStart:timestamp(start),updatingEnd:timestamp(end),isCancelled}}}
+  }
+  const epoch = Date.parse('2026-12-30T00:00:00.100Z')
+  const r = indexing([event('001','004'),event('150300','300'),event('310','400500')],epoch)
+  assert.equal(r.activities.length,2)
+  assert.ok(Math.abs(r.index-0.2502)<1e-9)
+  assert.throws(()=>indexing([event('150','160',true)],epoch))
+})
