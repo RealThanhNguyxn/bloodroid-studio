@@ -270,3 +270,5 @@ pub fn keys(obj: &str) -> Vec<&str> {
     }
     names
 }
+
+pub fn is_object(s: &str) -> bool { byte(s, space(s, 0)) == 123 }
