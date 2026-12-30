@@ -1,11 +1,5 @@
-// Byte ranges are taken only at ASCII delimiters. The input storage outlives
-// these views in the one-shot builder, including non-ASCII resource strings.
-pub fn part(s: &str, lo: usize, hi: usize) -> &str {
-    if hi <= lo || hi > str_len(s) as usize { return ""; }
-    let start = @unsafe { (s as *const u8) as usize };
-    let pair = [(start + lo) as i64, (hi - lo) as i64];
-    @unsafe { *(&pair as *const &str) }
-}
+// Preserve UTF-8 bytes across ASCII-delimited template substitutions.
+pub fn part(s: &str, lo: usize, hi: usize) -> &str { sys.slice(s, lo, hi) }
 
 pub fn find(s: &str, at: usize, needle: &str) -> usize {
     let a = s.as_bytes();
