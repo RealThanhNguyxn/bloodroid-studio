@@ -596,8 +596,9 @@ async function execute(action,avd) {
   }
   if (mac && build) {
     const tools = await api('tools')
-    if (!tools.gradle && (!tools.java || (!tools.kotlin && project.files.some(p=>p.endsWith('.kt'))))) {
-      return setup.open('gradle')
+    const kotlin = project.files.some(p => p.endsWith('.kt'))
+    if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) {
+      return setup.open(kotlin ? 'kotlin' : 'java')
     }
   }
   if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
