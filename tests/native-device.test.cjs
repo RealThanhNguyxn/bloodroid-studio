@@ -314,3 +314,15 @@ test('router refresh finds newly added standalone Mac ADB and an emulator in ano
   }
   assert.ok(events().every(row=>row.args.join(' ')==='devices -l'))
 })
+test('failed JDB startup releases its new forward and reports the launch error',async t=>{
+  const {call,join,env,executable}=fixture(t)
+  env.MAPPING=join('forward')
+  env.PORT='57321'
+  executable('jdb', "console.error('JDB startup error'); process.exit(2)")
+  try {
+    const r=call('execute',{action:'debug',serial:'phone'})
+    assert.equal(r.ok,false,r.log)
+    assert.match(r.log,/JDB startup error/)
+    assert.equal(fs.existsSync(env.MAPPING),false)
+  } finally {call('close')}
+})

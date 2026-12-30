@@ -110,6 +110,12 @@ fn supervise(port: &str) -> bool {
     if pid < 1 { sys.close(keep); return false; }
     let stop = sys.c(path("jdb.stop"));
     let root = sys.c(sys.env("BS_SESSION"));
+    // A failed exec or rejected attachment can exit immediately. Keep the
+    // request pending through startup so the caller gets JDB's error log.
+    for i in 0..15 {
+        DebugOS.usleep(20000);
+        if !sys.alive(pid) { sys.close(keep); return false; }
+    }
     let ready = sys.create(path("jdb.ready"),"");
     while ready {
         if !sys.alive(pid) { sys.remove(path("jdb.ready")); sys.close(keep); return true; }
