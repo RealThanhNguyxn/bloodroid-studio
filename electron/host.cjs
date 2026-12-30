@@ -28,12 +28,23 @@ function hostPath(inherited, platform = process.platform) {
 }
 
 function startHost(root, project, timeout = 20000) {
-  const PATH = hostPath(process.env.PATH)
+  const mac = process.platform === 'darwin' && !!process.resourcesPath
+  const resources = path.dirname(root)
+  const bundled = mac && require('node:fs').existsSync(path.join(resources, 'cacert.pem'))
+  const python = bundled ? path.join(resources,'python-'+process.arch,'bin','python3.12') : 'python3'
+  const env = {...process.env, PATH: hostPath(process.env.PATH), PYTHONDONTWRITEBYTECODE:'1'}
+  if (mac) {
+    delete env.PYTHONPATH
+    delete env.PYTHONHOME
+    env.PYTHONNOUSERSITE = '1'
+    if (bundled) env.SSL_CERT_FILE = path.join(resources, 'cacert.pem')
+    env.XDG_DATA_HOME = path.join(require('node:os').homedir(), 'Library', 'Application Support')
+  }
   const args = ['server.py', '--port', '0']
   if (project) args.push('--project', project)
-  const child = spawn('python3', args, {
+  const child = spawn(python, args, {
     cwd: root,
-    env: { ...process.env, PATH, PYTHONDONTWRITEBYTECODE: '1' },
+    env,
     stdio: ['ignore', 'pipe', 'inherit']
   })
   const lines = createInterface({ input: child.stdout })

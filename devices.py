@@ -51,13 +51,12 @@ def _tool(name):
         if not path:
             raise RuntimeError(tool_setup.adb_problem())
         return path
+    import tool_setup
     folder = "emulator"
-    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-        root = os.environ.get(variable)
-        if root:
-            executable = shutil.which(str(Path(root) / folder / name))
-            if executable:
-                return executable
+    for root in tool_setup.device_sdks():
+        executable = shutil.which(str(root / folder / name))
+        if executable:
+            return executable
     executable = shutil.which(name)
     if executable:
         return executable

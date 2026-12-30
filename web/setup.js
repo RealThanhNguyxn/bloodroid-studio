@@ -1,9 +1,16 @@
+const mac = window.bloodroid?.platform==='darwin'
 const components = {
   java: ['J', 'Java & XML', 'Local APK builds'],
   kotlin: ['K', 'Kotlin & XML', 'Compiler and runtime', 'Download about 82 MB from Maven Central and Google Maven. Studio verifies the files and installs them for your account. Build the project again when setup finishes.'],
   gradle: ['G', 'Gradle & Android SDK', 'Gradle 8.9 · API 35', 'Fetch both agreements from Google for review. If you accept, Studio will download about 500 MB plus roughly 200 MB of plugin dependencies from Google, Gradle, GitHub and Maven Central, then run the setup build. Studio will prefer Gradle for compatible projects.'],
   guest: ['9', 'Virtual device', 'Android 9 · x86_64', 'Download the 966 MB Android-x86 9.0-r2 image from SourceForge. Allow 4 GiB of free disk space and 4 GiB of RAM. Start it from Devices after setup. Use this older Android version only for isolated tests. All device changes are discarded on stop.'],
   adb: ['›_', 'Android Platform Tools', 'USB debugging · ADB', 'Review Google’s terms to download Platform Tools 37.0.3 (about 10–17 MB). Studio verifies the archive and tests ADB before installing it for your account. No JDK or Gradle required.']
+}
+
+if (mac) {
+  delete components.guest
+  components.gradle = ['G', 'Android build tools', 'JDK · Android SDK 35 · Gradle 8.9', 'Fetch both agreements from Google for review. If you accept, Studio will download Android command line tools, SDK packages, Gradle, Java and Kotlin plugins and, if needed, Eclipse Temurin JDK 17 from Google, Gradle, Maven Central and GitHub. Allow about 1 GB of downloads and 4 GB of free disk space. Studio will run a setup build.']
+  components.kotlin = ['K', 'Kotlin & XML', 'Gradle Android plugin']
 }
 
 export function createSetup({$,api,node,button,onChange}) {
@@ -24,7 +31,7 @@ export function createSetup({$,api,node,button,onChange}) {
       install.disabled = !!job.active
       item.append(install)
     } else {
-      const ready = state[key] && (key!=='guest'||state.runnerAvailable)
+      const ready = mac && key==='kotlin' ? state.gradle : state[key] && (key!=='guest'||state.runnerAvailable)
       const label = ready?'Ready':job.active && job.component===key?'Installing':optional&&!state[key]?'Optional':'Missing'
       item.append(node('span',label,'state'+(ready?' ready':'')))
     }
@@ -34,9 +41,11 @@ export function createSetup({$,api,node,button,onChange}) {
     const keys = Object.keys(components)
     $('homeList').replaceChildren(...keys.filter(k=>k!=='adb').map(k=>row(k,true)))
     const details = node('details')
-    details.append(node('summary','Installation details'),node('pre',[state.details,state.guestDetails].join('\n')))
+    details.append(node('summary','Installation details'),node('pre',mac ? state.details : [state.details,state.guestDetails].join('\n')))
     list.replaceChildren(...keys.map(k=>row(k,false)),details)
-    if (!state.java || (state.guest && !state.runnerAvailable)) {
+    if (mac && !state.gradle) {
+      list.append(node('p','Choose Platform Tools for a USB phone, or Android build tools to build and run apps.'))
+    } else if (!mac && (!state.java || (state.guest && !state.runnerAvailable))) {
       list.append(node('p','Missing system tools? Repair the Bloodroid Studio package in Ubuntu to restore its dependencies.'))
     }
   }
@@ -123,6 +132,7 @@ export function createSetup({$,api,node,button,onChange}) {
     }
   }
   async function open(key) {
+    if (mac && key==='kotlin') key = 'gradle'
     back()
     const id = version
     if (!dialog.open) dialog.showModal()

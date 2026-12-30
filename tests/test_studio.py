@@ -88,9 +88,12 @@ class StudioTest(unittest.TestCase):
             browser = pw.chromium.launch()
             page = browser.new_page(viewport={"width":1360, "height":880})
             page.set_default_timeout(8000)
+            page.add_init_script("window.bloodroid = {platform:'darwin'}")
             page.goto(self.host.origin+"/?token="+self.host.token)
             page.wait_for_selector(".bp-screen")
             page.click("#showDevices")
+            page.wait_for_selector("#output button:text-is('Studio setup')")
+            self.assertEqual(page.get_by_text("Start virtual device").count(), 0)
             page.wait_for_selector("#output button:text-is('Install Platform Tools')")
             if os.getenv("STUDIO_USB_SCREEN"):
                 page.screenshot(path=os.environ["STUDIO_USB_SCREEN"])
@@ -115,6 +118,25 @@ class StudioTest(unittest.TestCase):
             state("")
             page.click("#output button:text-is('Refresh devices')")
             page.wait_for_selector("#output :text('No phone detected')")
+            # The panel stays open. Plug in two identical models and wait for discovery.
+            state("phone device model:Test\nsecond device model:Test")
+            page.wait_for_selector("#output :text('Select a device in the toolbar')")
+            self.assertEqual(page.input_value("#device"), "")
+            self.assertEqual(page.locator("#device option").all_text_contents(),
+                             ["Select device", "Test · phone", "Test · second"])
+            page.select_option("#device", "second")
+            button = page.wait_for_selector("#output button:text-is('View screen')")
+            with page.expect_response(lambda r: r.url.endswith("/devices")):
+                page.click("#output button:text-is('Refresh devices')")
+            self.assertTrue(button.evaluate("b=>b.isConnected"))
+            state("second device model:Test\nphone device model:Test")
+            page.click("#output button:text-is('Refresh devices')")
+            page.wait_for_selector("#device option:first-child[value=second]", state="attached")
+            self.assertEqual(page.input_value("#device"), "second")
+            state("phone device model:Test")
+            page.click("#output button:text-is('Refresh devices')")
+            page.wait_for_selector("#output :text('Select a device in the toolbar')")
+            self.assertEqual(page.input_value("#device"), "")
             browser.close()
 
     @unittest.skipUnless(sync_playwright,"Optional Playwright GUI suite")

@@ -7,7 +7,7 @@ Choose **View screen** from Devices or Build for the selected target. Studio ref
 ## Connect a phone over USB
 
 1. Connect an unlocked phone with a USB data cable. Enable **USB debugging** in Developer options.
-2. Open **Devices** and click **Refresh devices**. If Studio cannot find ADB, click **Install Platform Tools**. You can also use **Studio setup → Android Platform Tools**.
+2. Open **Devices**. Studio scans every few seconds while this panel is visible. Click **Refresh devices** for an immediate scan. If Studio cannot find ADB, click **Install Platform Tools**. You can also use **Studio setup → Android Platform Tools**.
 3. Click **Fetch terms** to review [Google’s Platform Tools terms](https://developer.android.com/tools/releases/platform-tools). If you agree, check the box and confirm. Studio downloads the pinned 37.0.3 archive from Google, verifies its size and SHA-256, restores execute permission on ADB and runs `adb version` before moving the tools into place.
 4. Studio refreshes after installation. On the phone, allow USB debugging only for a computer you trust. Choose the phone in the toolbar. You can inspect its screen without installing a JDK or Gradle. Building an APK still requires Android build tools.
 
@@ -19,7 +19,7 @@ Choose **View screen** from Devices or Build for the selected target. Studio ref
 |---|---|
 | ADB missing | Choose **Install Platform Tools**. Switching USB modes cannot install ADB on the computer. |
 | ADB cannot run | Check the reported path or use the standalone install to replace Studio’s own copy. |
-| No phone detected | Ensure USB debugging is enabled. Try a data cable, another port, or File Transfer if the phone asks for USB mode. Refresh after reconnecting. |
+| No phone detected | Ensure USB debugging is enabled. Try a data cable, another port, or File Transfer if the phone asks for USB mode. Wait a few seconds after reconnecting. |
 | Unauthorized | Unlock the phone and approve the debugging prompt for this computer. |
 | Offline | Reconnect the phone and toggle USB debugging. Studio rechecks offline and unauthorized phones while Devices is visible. |
 | No permissions | On Linux, check user access and Android udev rules. |
@@ -28,7 +28,7 @@ Choose **View screen** from Devices or Build for the selected target. Studio ref
 
 Devices and Studio setup use the same ADB lookup on each refresh. Studio checks its own standalone Platform Tools and managed SDK, then SDKs from `ANDROID_HOME` and `ANDROID_SDK_ROOT`, standard per-user SDK folders, `~/platform-tools` and absolute entries in `PATH`. Finder launches also check `~/Library/Android/sdk`, Homebrew locations under `/opt/homebrew` and `/usr/local`, and the managed folder under `~/Library/Application Support/bloodroid-studio`. An ADB-only installation works without the rest of the SDK. The optional emulator is discovered separately.
 
-The Ubuntu package includes ADB. The separate Mac preview uses the same USB workflow. Screenshots show that renderer on Linux with an isolated search path. Actual USB access on macOS still needs a phone test. The private Android 9 guest described above is specific to Linux.
+The Ubuntu package includes ADB. The [Mac preview](../packaging/macos/README.md) uses the same USB workflow. Screenshots show that renderer on Linux with an isolated search path. Actual USB access on macOS still needs a phone test. The private Android 9 guest described above is specific to Linux.
 
 ## Choose a target
 
@@ -38,6 +38,9 @@ emulator, select an existing AVD and start it, then refresh after boot.
 A missing model is an empty string. Only a unique serial in the `device`
 state can receive actions. Offline and unauthorized devices remain visible.
 Every action checks the current list and uses `adb -s SERIAL`.
+Studio shows serial numbers for identical models in the toolbar. When a
+selected phone disconnects, choose a target again. Studio will keep the
+selection empty even if another phone is already connected.
 
 `avds()` returns names from `emulator -list-avds`, or an empty list if
 the emulator is absent. Discovery command failures raise `RuntimeError`.

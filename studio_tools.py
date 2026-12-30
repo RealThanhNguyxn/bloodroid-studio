@@ -105,6 +105,8 @@ class Tools:
 
     def install(self, req):
         component = req["component"]
+        if component == "guest" and sys.platform == "darwin":
+            raise ValueError("The Android-x86 guest requires Linux")
         if component not in ("adb", "kotlin", "gradle", "guest") or req.get("network") is not True:
             raise ValueError("Confirm the optional download")
         with self.lock:

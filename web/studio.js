@@ -5,6 +5,7 @@ import {icon} from './icons.js'
 
 const $ = id => document.getElementById(id)
 const all = selector => document.querySelectorAll(selector)
+const mac = window.bloodroid?.platform==='darwin'
 const token = new URLSearchParams(location.search).get('token')
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
@@ -364,7 +365,7 @@ function changeProject(create) {
   fields.push(['root',create?'New or empty directory':'Project directory',create?project.projects+'/Orbit':project.root || project.projects])
   ask(create?'New Android project':'Open project',create?'Create project':'Open',fields,
     async args => loadProject(await api(create?'create':'open',args)),
-    modified().length?'Switching projects will discard unsaved edits.':create?'Focus timer · Kotlin tools can be installed on first build.':null)
+    modified().length?'Switching projects will discard unsaved edits.':create?'Focus timer · Install missing build tools in Studio setup.':null)
   if (create) {
     const inputs = $('form').elements
     let folder = inputs.root.value, appId = inputs.package.value
@@ -477,6 +478,9 @@ async function virtual(action) {
   await api('virtual',{action})
   await refreshDevices()
 }
+document.addEventListener('visibilitychange',()=>{
+  if (!document.hidden && tool==='Devices') refreshDevices()
+})
 async function refreshDevices() {
   const id = ++deviceQuery
   clearTimeout(bootTimer)
@@ -484,24 +488,33 @@ async function refreshDevices() {
   if (id!==deviceQuery) return
   const selected = $('device').value
   const starting = inventory.virtual?.state==='starting'
-  inventory = next
   const state = next.virtual?.state
-  if (state==='starting' || (tool==='Devices' && (state==='ready' || next.devices.some(d=>d.state==='unauthorized' || d.state==='offline')))) {
-    bootTimer = setTimeout(refreshDevices,3500)
+  if (state==='starting' || tool==='Devices') {
+    bootTimer = setTimeout(()=>{
+      if (state==='starting' || (tool==='Devices' && !document.hidden)) refreshDevices()
+    },3500)
   }
+  // Do not replace an unchanged selector or panel under the user's pointer.
+  if (JSON.stringify(inventory)===JSON.stringify(next)) return
+  inventory = next
   if (starting && state==='ready') status('Virtual device ready')
   if (starting && state==='stopped') status('Virtual device stopped')
-  $('device').replaceChildren()
-  for (const d of inventory.devices) {
-    if (d.state === 'device') $('device').append(new Option(d.model || d.serial,d.serial))
+  const selector = $('device')
+  const ready = next.devices.filter(d=>d.state==='device')
+  const labels = new Map()
+  for (const d of ready) labels.set(d.model,(labels.get(d.model)||0)+1)
+  selector.replaceChildren(...ready.map(d=>{
+    const name = d.model && labels.get(d.model)>1 ? d.model+' · '+d.serial : d.model || d.serial
+    return new Option(name,d.serial)
+  }))
+  if (!ready.length) {
+    selector.append(new Option(next.adbError?'ADB unavailable':next.devices.length?'Device not ready':'No devices',''))
   }
-  if (!$('device').length) $('device').append(new Option('No devices',''))
-  if (starting && state==='ready') $('device').value = '@studio'
-  else if (selected && [...$('device').options].some(o=>o.value===selected)) $('device').value = selected
-  else if (selected || $('device').dataset.unselected) {
-    if ($('device').value) $('device').prepend(new Option('Select device',''))
-    $('device').value = ''
-    $('device').dataset.unselected = 'true'
+  if (selected && ready.some(d=>d.serial===selected)) selector.value = selected
+  else if (selected || selector.dataset.unselected || ready.length>1) {
+    if (ready.length) selector.prepend(new Option('Select device',''))
+    selector.value = ''
+    selector.dataset.unselected = 'true'
   }
   if (screenSession && screenSession.serial!==$('device').value) endScreen()
   if (tool === 'Devices') showTool(tool)
@@ -520,7 +533,9 @@ function showTool(name) {
   if (tool === 'Devices') {
     actions.append(button('Refresh devices',refreshDevices,inventory.adbError?'secondary':'primary'))
     const vm = inventory.virtual, state = vm?.state
-    if (state==='starting' || state==='ready') {
+    if (mac) {
+      actions.append(button('Studio setup',()=>setup.open(),'secondary'))
+    } else if (state==='starting' || state==='ready') {
       actions.append(button('Stop virtual device',()=>virtual('stop'),'secondary'))
       output.append(hint(state==='starting'?'Starting Android 9… Software emulation can take several minutes.':'Android 9 · Disposable test device. Stopping discards all changes.'))
     } else {
@@ -535,8 +550,11 @@ function showTool(name) {
     } else if (!inventory.devices.length && inventory.virtual?.state!=='starting') {
       output.append(hint('No phone detected. Unlock your phone, enable USB debugging in Developer options and reconnect with a USB data cable.'))
     }
+    if (!$('device').value && inventory.devices.some(d=>d.state==='device')) {
+      output.append(hint('Select a device in the toolbar before continuing. Check its serial number.'))
+    }
     const guidance = {
-      unauthorized:'Unlock the phone and allow USB debugging for this computer, then refresh.',
+      unauthorized:'Unlock the phone and allow USB debugging if you trust this computer. Check its RSA fingerprint.',
       offline:'Reconnect the USB cable, toggle USB debugging and refresh.',
       'no permissions':'Check USB access permissions and your system’s Android udev rules.'
     }
@@ -582,6 +600,12 @@ async function execute(action,avd) {
     showTool('Devices')
     refreshDevices()
     return warn('Select a connected device first.')
+  }
+  if (mac && build) {
+    const tools = await api('tools')
+    if (!tools.gradle && (!tools.java || (!tools.kotlin && project.files.some(p=>p.endsWith('.kt'))))) {
+      return setup.open('gradle')
+    }
   }
   if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
     trusted = true

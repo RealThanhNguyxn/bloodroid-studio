@@ -1,6 +1,6 @@
 # Bloodroid Studio
 
-A Linux x86-64 Android IDE with a native [Blood](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) engine and an Electron desktop window. Create a Java or Kotlin focus timer with an XML layout, open an existing Android project in place, or edit source without an SDK.
+An Android IDE for Linux x86-64 with a [macOS preview](packaging/macos/README.md). It uses a native [Blood](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) engine and an Electron desktop window. Create a Java or Kotlin focus timer with an XML layout, open an existing Android project in place, or edit source without an SDK.
 
 ![Live layout editing and the timer preview](docs/workspace.png)
 

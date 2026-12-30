@@ -42,6 +42,15 @@ class UsbTests(unittest.TestCase):
         self.assertIn("cannot run", server.inventory()["adbError"])
 
     @patch("tool_setup.sys.platform", "darwin")
+    def test_standalone_adb_and_separate_emulator(self):
+        self.executable(tools._root() / "platform-tools")
+        emulator = self.home / "Library/Android/sdk/emulator/emulator"
+        emulator.parent.mkdir(parents=True)
+        emulator.write_text("#!/bin/sh\necho Demo_API_35\n")
+        emulator.chmod(0o755)
+        self.assertEqual(server.inventory()["avds"], ["Demo_API_35"])
+
+    @patch("tool_setup.sys.platform", "darwin")
     def test_mac_sdk_and_homebrew_without_jdk(self):
         sdk = self.executable(self.home / "Library/Android/sdk/platform-tools")
         self.assertEqual(tools.adb_path(), sdk)

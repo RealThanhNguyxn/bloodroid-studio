@@ -113,7 +113,9 @@ async function launch() {
   const [address] = await Promise.all([host.ready, ready])
   if (quitting) return
   host.closed.then(fail)
-  Menu.setApplicationMenu(null)
+  Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
+    {role: 'appMenu'}, {role: 'editMenu'}, {role: 'windowMenu'}
+  ]) : null)
   const win = new BrowserWindow({
     title: 'Bloodroid Studio',
     icon: path.join(__dirname, 'icon.png'),
