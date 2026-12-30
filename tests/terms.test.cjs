@@ -80,7 +80,7 @@ test('Android agreement review and one-time consent in Blood', {
       if (err) return reject(err)
       try { resolve(JSON.parse(result)) } catch (e) { reject(e) }
     })
-    child.stdin.end(JSON.stringify(req))
+    child.stdin.end(typeof req === 'string' ? req : JSON.stringify(req))
   })
   const review = component => call('review', { component })
   const consume = req => call('consume', req)
@@ -104,6 +104,7 @@ test('Android agreement review and one-time consent in Blood', {
       }
       assert.equal(await consume({ ...req, component: component === 'java' ? 'kotlin' : 'java' }), false)
       assert.equal(await consume({ ...req, review: '../terms.current' }), false)
+      assert.equal(await consume(JSON.stringify(req).slice(0, -1) + ',"accept\\u0053DK":false}'), false)
       assert.equal(await call('consume', req, dir), false)
       assert.equal(read('calls'), calls)
       assert.equal(await consume(req), true)
@@ -129,10 +130,11 @@ test('Android agreement review and one-time consent in Blood', {
     assert.notEqual(req.review, old.review)
     assert.equal(await consume(old), false)
     const record = 'session/terms.' + req.review
-    save(record, read(record).replace(/\n\d+\n/, '\n1\n'))
+    save(record, read(record).replace(/\n(\d+)\n/, (_, seconds) => '\n' + (Number(seconds) - 900) + '\n'))
     assert.equal(await consume(req), false)
     const modified = accept('java', await review('java'))
-    save('session/terms.' + modified.review, 'java\n' + Math.floor(Date.now() / 1000) + '\nOther terms')
+    const changed = 'session/terms.' + modified.review
+    save(changed, read(changed).replace('Package terms', 'Other terms'))
     assert.equal(await consume(modified), false)
   })
 
