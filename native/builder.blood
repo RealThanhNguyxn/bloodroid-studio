@@ -4,6 +4,7 @@ mod sys;
 mod json;
 mod scaffold;
 mod apk;
+mod build_cache;
 
 fn create_file(path: &str, text: &str) -> bool {
     sys.mkdirs(sys.parent(path)) && sys.create(path, text)
@@ -128,16 +129,30 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -
     }
     let key_error = apk.ensure_key();
     if str_len(key_error) > 0 { return apk.fail(key_error); }
+    let state = build_cache.snapshot(&inputs, &*libs, kt.len() > 0);
+    let cached = build_cache.reuse_apk(&state, output);
+    if str_len(cached) > 0 { return cached; }
     let resource_error = apk.resources(src, work, id);
     if str_len(resource_error) > 0 { return apk.fail(resource_error); }
-    if !apk.gather(sys.join(work, "gen"), ".java", &mut java, 0) { return apk.fail("Invalid generated files"); }
-    let compile_error = apk.compile(work, &java, &kt, libs);
-    if str_len(compile_error) > 0 { return apk.fail(compile_error); }
-    let dex_error = apk.dex(work, libs);
-    if str_len(dex_error) > 0 { return apk.fail(dex_error); }
+    let mut generated: Vec<&str> = Vec.new();
+    if !apk.gather(sys.join(work, "gen"), ".java", &mut generated, 0) {
+        return apk.fail("Invalid generated files");
+    }
+    let key = build_cache.dex_key(&state, &generated);
+    let hit = build_cache.reuse_dex(&state, key, work);
+    if !hit {
+        apk.extend(&mut java, &generated);
+        let compile_error = apk.compile(work, &java, &kt, libs);
+        if str_len(compile_error) > 0 { return apk.fail(compile_error); }
+        let dex_error = apk.dex(work, libs);
+        if str_len(dex_error) > 0 { return apk.fail(dex_error); }
+    }
     let pack_error = apk.pack(work);
     if str_len(pack_error) > 0 { return apk.fail(pack_error); }
-    apk.verify(sys.join(work,"signed.apk"), output, "Direct Android build. Signed and verified debug APK.")
+    let status = if hit { "DEX cache hit. " } else { "Direct Android build. " };
+    let result = apk.verify(sys.join(work,"signed.apk"), output, str_concat(status,"Signed and verified debug APK."));
+    build_cache.save(&state,key,work,result);
+    result
 }
 
 fn build(req: &str) -> &str {

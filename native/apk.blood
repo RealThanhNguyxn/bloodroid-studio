@@ -73,7 +73,8 @@ pub fn java(classpath: &str, entry: &str) -> Vec<&str> {
 
 fn signer(verb: &str) -> Vec<&str> {
     let path = tool("apksigner");
-    let jar = sys.join(sys.parent(path), "lib/apksigner.jar");
+    let mut jar = sys.join(sys.parent(path), "lib/apksigner.jar");
+    if !sys.is_file(jar) { jar = sys.join(sys.parent(path), "apksigner.jar"); }
     let mut args = command(path);
     if sys.is_file(jar) {
         args = command("java");
