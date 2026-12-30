@@ -38,6 +38,11 @@ function fixture(t) {
       if (args[0]!=='-s') process.exit(2)
       const cmd=args.slice(2).join(' ')
       if (cmd==='exec-out screencap -p') process.stdout.write(Buffer.from(env.IMAGE,'base64'))
+      else if (cmd.startsWith('install -r ')) console.log(env.INSTALL || 'Success')
+      else if (cmd.startsWith('shell am start ')) console.log(env.LAUNCH || 'Status: ok')
+      else if (cmd.startsWith('shell pidof ')) console.log(env.PIDS ?? '123')
+      else if (cmd.startsWith('logcat ')) console.log('filtered output')
+      else if (cmd.startsWith('shell am force-stop ')) process.exitCode=0
       else if (!cmd.startsWith('shell input ')) process.exit(3)
     }
   `)
@@ -118,4 +123,50 @@ test('the private guest requires its own socket and never falls back to a phone'
     assert.equal(e.socket,'localfilesystem:./guest-adb.sock')
     assert.equal(e.cwd,fs.realpathSync(join('guest')))
   }
+})
+
+test('deploy trusts only the build artifact, stops the selected package and checks both confirmations',t=>{
+  const {call,env,actions,apk,join}=fixture(t)
+  const run=()=>call('execute',{action:'run',serial:'phone',apk:'/evil.apk',package:'other.pkg'})
+  assert.equal(run().ok,true)
+  assert.deepEqual(actions(),[
+    ['-s','phone','install','-r',apk],
+    ['-s','phone','shell','am','start','-W','-n','org.example/.MainActivity']
+  ])
+  assert.equal(call('execute',{action:'stop',serial:'phone'}).ok,true)
+  assert.deepEqual(actions().at(-1),['-s','phone','shell','am','force-stop','--user','current','org.example'])
+  env.LAUNCH='Error: Activity not found'
+  const failed=run()
+  assert.equal(failed.ok,false)
+  assert.match(failed.log,/Success[\s\S]*Activity not found/)
+  env.INSTALL='Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]'
+  assert.equal(run().ok,false)
+  assert.equal(actions().at(-1)[2],'install')
+  const count=actions().length
+  for(const bad of [{activity:'a; input tap 1 1'}, {package:'org.x; echo'}, {apk:'relative.apk'}]){
+    fs.writeFileSync(join('artifact.json'), JSON.stringify({ok:true,apk,package:'org.example',activity:'Main',...bad}))
+    assert.equal(run().ok,false)
+  }
+  assert.equal(actions().length,count)
+})
+
+test('logcat requires exactly one positive app PID and never falls back to device logs',t=>{
+  const {call,env,actions}=fixture(t)
+  const read=()=>call('execute',{action:'logcat',serial:'phone'})
+  for(const pids of ['','1 2','99999999999','-1']) {
+    env.PIDS=pids
+    assert.equal(read().ok,false)
+  }
+  assert.ok(actions().every(a=>a[3]==='pidof'))
+  env.PIDS='357'
+  assert.equal(read().log,'filtered output')
+  assert.deepEqual(actions().at(-1),['-s','phone','logcat','-d','-t','300','-v','threadtime','--pid=357'])
+})
+
+test('only named, installed virtual devices may launch and immediate failures are reported',t=>{
+  const {call}=fixture(t)
+  const start=avd=>call('execute',{action:'emulator',avd})
+  assert.match(start('-wipe-data').log,/Invalid AVD/)
+  assert.match(start('Unknown').log,/Unknown Android/)
+  assert.match(start('Phone_API_35').log,/exited/)
 })

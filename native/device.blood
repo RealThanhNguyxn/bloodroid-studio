@@ -206,7 +206,133 @@ fn screen(req: &str) -> &str {
     "{}"
 }
 
+bridge "C" DeviceOS {
+    fn usleep(micros: i32) -> i32;
+}
+
+fn result(ok: bool, log: &str, artifact: &str) -> &str {
+    let flag = if ok { "true" } else { "false" };
+    let mut s = cat("{\"ok\":", flag, str_concat(",\"log\":", q(log)));
+    if !artifact.is_empty() {
+        s = cat(s, ",\"apk\":", q(text(artifact,"apk")));
+        s = cat(s, ",\"package\":", q(text(artifact,"package")));
+        s = cat(s, ",\"activity\":", q(text(artifact,"activity")));
+    }
+    str_concat(s, "}")
+}
+
+fn start_avd(name: &str) -> &str {
+    if !device_text.avd(name) { return result(false, "Invalid AVD name.", ""); }
+    let emulator = tool("emulator");
+    let check = avds(emulator, name);
+    if !check.error.is_empty() { return result(false, check.error, ""); }
+    let mut args = argv(emulator, "");
+    args.push("-avd"); args.push(name);
+    let log = session("device-emulator.log");
+    let pid = sys.start(&args, "", log);
+    if pid < 1 { return result(false, "Could not launch the Android emulator.", ""); }
+    DeviceOS.usleep(300000);
+    let running = sys.alive(pid);
+    let details = sys.tail(log, 4096);
+    sys.remove(log);
+    if !running { return result(false, joined("Emulator exited.", details), ""); }
+    result(true, cat("Starting ", name, cat(" (PID ", int_to_string(pid), "). Refresh devices after boot.")), "")
+}
+
+// Only fixed command words and validated identifiers use this helper. No
+// shell or command substitution. Paths are always separate argv entries.
+fn adb_cmd(t: &Target, command: &str, ms: i32) -> sys.Output {
+    let mut args = argv(t.adb, t.serial);
+    let words = device_text.split(command, false);
+    for i in 0..words.len() { args.push(words[i]); }
+    sys.run(&args, t.cwd, "", ms, 2097152)
+}
+
+fn output(r: &sys.Output) -> &str {
+    joined(device_text.trim(r.out), device_text.trim(r.err))
+}
+
+fn confirms(s: &str, install: bool) -> bool {
+    let lines = device_text.split(s, true);
+    for i in 0..lines.len() {
+        if install && lines[i] == "Success" { return true; }
+        if !install && lines[i].starts_with("Status:") {
+            return device_text.trim(json.slice(lines[i], 7, lines[i].as_bytes().len())) == "ok";
+        }
+    }
+    false
+}
+
+fn deploy(t: &Target, apk: &str, component: &str) -> Scan {
+    let mut args = argv(t.adb, t.serial);
+    args.push("install"); args.push("-r"); args.push(apk);
+    let install_ms = if t.cwd.is_empty() { 120000 } else { 480000 };
+    let install = sys.run(&args, t.cwd, "", install_ms, 1048576);
+    let install_err = problem(&install, "adb install");
+    if !install_err.is_empty() { return scan_error(install_err); }
+    let log = output(&install);
+    if !confirms(log, true) { return scan_error(joined(log, "ADB did not confirm installation.")); }
+    let start_ms = if t.cwd.is_empty() { 30000 } else { 90000 };
+    let launch = adb_cmd(t, str_concat("shell am start -W -n ", component), start_ms);
+    let launch_err = problem(&launch, "am start");
+    if !launch_err.is_empty() { return scan_error(joined(log, launch_err)); }
+    let details = output(&launch);
+    if !confirms(details, false) {
+        return scan_error(joined(joined(log, details), "Android did not confirm launch."));
+    }
+    Scan { rows: joined(log, details), error: "" }
+}
+
+fn execute(req: &str) -> &str {
+    let action = text(req, "action");
+    if action == "emulator" { return start_avd(text(req, "avd")); }
+    if action != "run" && action != "stop" && action != "logcat" {
+        return json.error("Unknown device action");
+    }
+    let artifact = sys.read(session("artifact.json"), 4194304);
+    if !json.valid(artifact) || !json.boolval(artifact, "ok") {
+        return json.error("Build or run the app first");
+    }
+    let package = text(artifact,"package");
+    if !device_text.java_name(package, true) {
+        return result(false, "Invalid or missing application package.", artifact);
+    }
+    let t = select_target(text(req, "serial"));
+    if !t.error.is_empty() { return result(false, t.error, artifact); }
+    if action == "stop" {
+        let stop = adb_cmd(&t, str_concat("shell am force-stop --user current ",package), 5000);
+        let err = problem(&stop,"am force-stop");
+        if !err.is_empty() { return result(false, err, artifact); }
+        let details = output(&stop);
+        if !details.is_empty() { return result(false, details, artifact); }
+        return result(true,cat("Stopped ", package, cat(" on ", t.serial, ".")),artifact);
+    }
+    if action == "run" {
+        let component = device_text.component(package,text(artifact,"activity"));
+        if component.is_empty() { return result(false,"Invalid or missing launcher activity.",artifact); }
+        let apk = text(artifact,"apk");
+        if !apk.starts_with("/") || !apk.ends_with(".apk") || !sys.is_file(apk) {
+            return result(false,"APK not found. Build the app first.",artifact);
+        }
+        let deployed = deploy(&t, apk, component);
+        if !deployed.error.is_empty() { return result(false, deployed.error,artifact); }
+        return result(true,deployed.rows,artifact);
+    }
+    let find = adb_cmd(&t,str_concat("shell pidof ", package),5000);
+    let pid = device_text.trim(find.out);
+    if find.code != 0 || find.truncated || !device_text.number(pid,2147483647,false) {
+        return result(false,joined(cat("Expected one running process for ",package,". Run the app first."),output(&find)),artifact);
+    }
+    let logs = adb_cmd(&t,str_concat("logcat -d -t 300 -v threadtime --pid=",pid),5000);
+    let err = problem(&logs,"adb logcat");
+    if !err.is_empty() { return result(false,err,artifact); }
+    let lines = device_text.trim(logs.out);
+    if lines.is_empty() { return result(true,cat("No recent logs for ",package,cat(" (PID ",pid,").")),artifact); }
+    result(true,lines,artifact)
+}
+
 fn dispatch(op: &str, req: &str) -> &str {
+    if op == "execute" { return execute(req); }
     if op == "devices" { return inventory(); }
     if op == "screen" { return screen(req); }
     json.error("Unknown device operation")
