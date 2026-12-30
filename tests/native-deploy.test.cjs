@@ -108,14 +108,13 @@ test('real Java APK, scoped deploy, PID-filtered logs and failed rebuild', {
 })
 
 test('a malformed manifest stops the build and has a source location in the editor', t => {
-  const {create, call, write} = session(t)
-  create()
+  const {call, write} = session(t, true)
   const path = 'app/src/main/AndroidManifest.xml'
   const text = '<malformed'
   write(path, text)
   const result = call('execute', {action:'build', trust:true})
   assert.equal(result.ok, false)
   assert.equal(result.apk, '')
-  assert.match(result.log, /AndroidManifest.xml/)
+  assert.match(result.log, /AndroidManifest\.xml.*line 1/)
   assert.equal(call('analyze', {path, text}).diagnostics[0].line, 1)
 })
