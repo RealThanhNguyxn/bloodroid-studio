@@ -1,0 +1,405 @@
+// Tool discovery is local-only. All downloads run in a separate Studio job.
+mod sys;
+mod json;
+
+fn data(name: &str) -> &str { sys.join(sys.env("BS_DATA"), name) }
+fn session(name: &str) -> &str { sys.join(sys.env("BS_SESSION"), name) }
+fn binary(name: &str) -> &str { sys.join(sys.env("BS_BIN"), name) }
+fn home(name: &str) -> &str { sys.join(sys.env("HOME"), name) }
+fn mac() -> bool { str_eq(sys.env("BS_OS"),"mac") }
+fn empty(s: &str) -> bool { str_len(s) == 0 }
+fn absolute(s: &str) -> bool { !empty(s) && s.as_bytes()[0] == 47 }
+fn truth(ok: bool) -> &str { if ok { "true" } else { "false" } }
+fn or_path(a: &str, b: &str) -> &str { if empty(a) { b } else { a } }
+fn append(a: &str, sep: &str, b: &str) -> &str {
+    if empty(a) { return b; }
+    if empty(b) { return a; }
+    json.cat(a,sep,b)
+}
+
+fn starts(s: &str, prefix: &str) -> bool {
+    str_len(s) >= str_len(prefix) && str_eq(json.slice(s,0,str_len(prefix) as usize), prefix)
+}
+
+fn decimal(s: &str, start: usize) -> i32 {
+    let mut i = start;
+    let mut n: i32 = 0;
+    let bytes = s.as_bytes();
+    while i < bytes.len() && bytes[i] >= 48 && bytes[i] <= 57 {
+        if n > 100000000 { return 0; }
+        n = n * 10 + bytes[i] as i32 - 48;
+        i += 1;
+    }
+    n
+}
+
+fn executable(dir: &str, name: &str) -> bool {
+    absolute(dir) && !empty(sys.which(sys.join(dir,name)))
+}
+
+fn valid_jdk(dir: &str) -> bool {
+    if !executable(dir,"bin/java") || !executable(dir,"bin/javac") || !executable(dir,"bin/keytool") { return false; }
+    let release = sys.read(sys.join(dir,"release"),32768);
+    let mut i: usize = 0;
+    while i + 15 < release.as_bytes().len() {
+        if (i == 0 || release.as_bytes()[i-1] == 10) && str_eq(json.slice(release,i,i+14),"JAVA_VERSION=\"") {
+            let major = decimal(release,i+14);
+            return major >= 17 && major <= 22;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn jdk() -> &str {
+    let mut dirs: Vec<&str> = Vec.new();
+    dirs.push(sys.env("JAVA_HOME"));
+    if mac() {
+        dirs.push(data("jdk-17/Contents/Home"));
+        dirs.push("/Applications/Android Studio.app/Contents/jbr/Contents/Home");
+        dirs.push(home("Applications/Android Studio.app/Contents/jbr/Contents/Home"));
+        dirs.push("/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home");
+        dirs.push("/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home");
+        let mut roots: Vec<&str> = Vec.new();
+        roots.push("/Library/Java/JavaVirtualMachines");
+        roots.push(home("Library/Java/JavaVirtualMachines"));
+        let mut r: usize = 0;
+        while r < roots.len() {
+            let items = sys.list(roots[r]);
+            let mut i: usize = 0;
+            while i < items.len() {
+                dirs.push(sys.join(sys.join(roots[r],items[i]),"Contents/Home"));
+                i += 1;
+            }
+            r += 1;
+        }
+    } else {
+        dirs.push(data("jdk-17"));
+        dirs.push("/usr/lib/jvm/java-17-openjdk-amd64");
+        dirs.push("/usr/lib/jvm/default-java");
+    }
+    let javac = sys.which("javac");
+    if !empty(javac) { dirs.push(sys.parent(sys.parent(sys.real(javac)))); }
+    let mut i: usize = 0;
+    while i < dirs.len() {
+        if valid_jdk(dirs[i]) { return dirs[i]; }
+        i += 1;
+    }
+    ""
+}
+
+fn build_tools(dir: &str) -> bool {
+    executable(dir,"aapt") && executable(dir,"zipalign") && executable(dir,"apksigner") &&
+        (executable(dir,"d8") || executable(dir,"dx") || executable(dir,"dalvik-exchange"))
+}
+
+fn agp_platform(dir: &str) -> bool {
+    sys.is_file(sys.join(dir,"android.jar")) && sys.is_file(sys.join(dir,"core-for-system-modules.jar"))
+}
+
+fn agp_tools(dir: &str) -> bool {
+    build_tools(dir) && executable(dir,"aapt2") && executable(dir,"d8")
+}
+
+struct Android {
+    sdk: &str, jar: &str, tools: &str, adb: &str, emulator: &str,
+    platform35: &str, tools34: &str, gradle_sdk: &str,
+}
+
+fn android() -> Android {
+    let mut roots: Vec<&str> = Vec.new();
+    roots.push(data("android-sdk"));
+    roots.push(sys.env("ANDROID_HOME"));
+    roots.push(sys.env("ANDROID_SDK_ROOT"));
+    if mac() {
+        roots.push(home("Library/Application Support/bloodroid-studio/android-sdk"));
+        roots.push(home("Library/Android/sdk"));
+        roots.push("/opt/homebrew/share/android-sdk");
+        roots.push("/usr/local/share/android-sdk");
+    } else {
+        roots.push("/usr/lib/android-sdk");
+    }
+    roots.push(home("Android/Sdk"));
+    let mut sdk = "";
+    let mut jar = "";
+    let mut tools = "";
+    let mut platform35 = "";
+    let mut tools34 = "";
+    let mut full = "";
+    let mut adb = sys.which(data("platform-tools/adb"));
+    let mut emulator = "";
+    let mut best_platform: i32 = 0;
+    let mut best_tools: i32 = -1;
+    let mut i: usize = 0;
+    while i < roots.len() {
+        let root = roots[i];
+        i += 1;
+        if !absolute(root) || !sys.is_dir(root) { continue; }
+        adb = or_path(adb,sys.which(sys.join(root,"platform-tools/adb")));
+        emulator = or_path(emulator,sys.which(sys.join(root,"emulator/emulator")));
+        let platform = sys.join(root,"platforms/android-35");
+        let build = sys.join(root,"build-tools/34.0.0");
+        if agp_platform(platform) { platform35 = or_path(platform35,platform); }
+        if agp_tools(build) { tools34 = or_path(tools34,build); }
+        if agp_platform(platform) && agp_tools(build) { full = or_path(full,root); }
+        let platforms = sys.join(root,"platforms");
+        let names = sys.list(platforms);
+        let mut j: usize = 0;
+        while j < names.len() {
+            let name = names[j];
+            j += 1;
+            let version = decimal(name,8);
+            let path = sys.join(sys.join(platforms,name),"android.jar");
+            if starts(name,"android-") && version > best_platform && sys.is_file(path) {
+                best_platform = version;
+                jar = path;
+                sdk = root;
+            }
+        }
+        let builds = sys.join(root,"build-tools");
+        let versions = sys.list(builds);
+        j = 0;
+        while j < versions.len() {
+            let path = sys.join(builds,versions[j]);
+            let version = decimal(versions[j],0);
+            if version > best_tools && build_tools(path) { best_tools = version; tools = path; }
+            j += 1;
+        }
+    }
+    adb = or_path(adb,sys.which(home("platform-tools/adb")));
+    adb = or_path(adb,sys.which("adb"));
+    if mac() {
+        adb = or_path(adb,sys.which(home("Library/Application Support/bloodroid-studio/platform-tools/adb")));
+        let mut prefixes: Vec<&str> = Vec.new();
+        prefixes.push("/opt/homebrew");
+        prefixes.push("/usr/local");
+        i = 0;
+        while empty(adb) && i < prefixes.len() {
+            let p = prefixes[i];
+            adb = or_path(adb,sys.which(sys.join(p,"bin/adb")));
+            adb = or_path(adb,sys.which(sys.join(p,"share/android-platform-tools/adb")));
+            let cask = sys.join(p,"Caskroom/android-platform-tools");
+            let files = sys.list(cask);
+            let mut k: usize = 0;
+            while empty(adb) && k < files.len() {
+                adb = sys.which(sys.join(sys.join(cask,files[k]),"platform-tools/adb"));
+                k += 1;
+            }
+            i += 1;
+        }
+    }
+    emulator = or_path(emulator,sys.which("emulator"));
+    if empty(tools) && !empty(sys.which("aapt")) && !empty(sys.which("apksigner")) &&
+        !empty(sys.which("zipalign")) && (!empty(sys.which("d8")) || !empty(sys.which("dx")) || !empty(sys.which("dalvik-exchange"))) {
+        tools = sys.parent(sys.which("aapt"));
+    }
+    Android { sdk: sdk, jar: jar, tools: tools, adb: adb, emulator: emulator,
+        platform35: platform35, tools34: tools34, gradle_sdk: full }
+}
+
+fn field(name: &str, value: &str) -> &str {
+    if empty(value) { return ""; }
+    json.cat(json.quote(name),":",json.quote(value))
+}
+struct Package {
+    url: &str,
+    digest: &str,
+    limit: i32,
+    name: &str,
+}
+
+fn maven(group: &str, artifact: &str, version: &str, size: i32, digest: &str) -> Package {
+    let host = if str_eq(artifact,"r8") { "https://dl.google.com/dl/android/maven2" }
+               else { "https://repo.maven.apache.org/maven2" };
+    let base = sys.join(sys.join(sys.join(host,group),artifact),version);
+    let filename = str_concat(json.cat(artifact,"-",version),".jar");
+    Package { url: sys.join(base,filename), digest: digest, limit: size, name: filename }
+}
+
+// Only verified, named artifacts may enter the compiler classpath.
+fn kotlin_jar(index: i32) -> Package {
+    if index == 0 { return maven("org/jetbrains/kotlin", "kotlin-script-runtime", "2.1.21", 43365,
+        "d8221f445854f30ac92c248d543609e0ecb5d85bb5ba34c043684b013cb5b897"); }
+    if index == 1 { return maven("org/jetbrains/kotlin", "kotlin-reflect", "1.6.10", 3038560,
+        "3277ac102ae17aad10a55abec75ff5696c8d109790396434b496e75087854203"); }
+    if index == 2 { return maven("org/jetbrains/kotlin", "kotlin-stdlib", "2.1.21", 1724058,
+        "263bdc679e1f62012db7b091796279b6d71cf36f4797a98ff1ace05835f201c8"); }
+    if index == 3 { return maven("org/jetbrains/kotlin", "kotlin-daemon-embeddable", "2.1.21", 345429,
+        "9401effd82de8606df3289308a275cc1d3573768665ca5edd09dc319c71715f4"); }
+    if index == 4 { return maven("org/jetbrains/intellij/deps", "trove4j", "1.0.20200330", 572985,
+        "c5fd725bffab51846bf3c77db1383c60aaaebfe1b7fe2f00d23fe1b7df0a439d"); }
+    if index == 5 { return maven("org/jetbrains/kotlinx", "kotlinx-coroutines-core-jvm", "1.8.0", 1548360,
+        "9860906a1937490bf5f3b06d2f0e10ef451e65b95b269f22daf68a3d1f5065c5"); }
+    if index == 6 { return maven("org/jetbrains", "annotations", "13.0", 17536,
+        "ace2a10dc8e2d5fd34925ecac03e4988b2c0f851650c94b8cef49ba1bd111478"); }
+    if index == 7 { return maven("org/jetbrains/kotlin", "kotlin-compiler-embeddable", "2.1.21", 56958642,
+        "67a2e3673765f097725608cc7c843b0d8fdd94bd9af41327211361614aa57d49"); }
+    maven("com/android/tools", "r8", "8.7.18", 17650417,
+        "58366f77067207c39a17d469de7b05701d2877212a9c55201bcb0af43e59e903")
+}
+fn kotlin_dir() -> &str { data("kotlin/2.1.21") }
+fn kotlin_path(index: i32) -> &str { sys.join(kotlin_dir(),kotlin_jar(index).name) }
+
+fn checksum_args() -> Vec<&str> {
+    let mut args: Vec<&str> = Vec.new();
+    if sys.mac() {
+        args.push("/usr/bin/shasum");
+        args.push("-a");
+        args.push("256");
+    } else { args.push("/usr/bin/sha256sum"); }
+    args
+}
+
+fn verified(path: &str, pin: &str) -> bool {
+    if !sys.is_file(path) || sys.is_link(path) { return false; }
+    let mut args = checksum_args();
+    args.push(path);
+    let check = sys.run(&args,"","",30000,8192);
+    check.code == 0 && starts(check.out,pin)
+}
+
+fn kotlin_classpath() -> &str {
+    let mut cp = "";
+    let mut args = checksum_args();
+    let mut i: i32 = 0;
+    while i < 9 {
+        let file = kotlin_path(i);
+        if !sys.is_file(file) || sys.is_link(file) { return ""; }
+        if i != 8 { cp = append(cp,":",file); }
+        args.push(file);
+        i += 1;
+    }
+    let check = sys.run(&args,"","",30000,65536);
+    if check.code != 0 || check.truncated { return ""; }
+    let bytes = check.out.as_bytes();
+    let mut p: usize = 0;
+    i = 0;
+    while i < 9 {
+        if !str_eq(json.slice(check.out,p,p+64),kotlin_jar(i).digest) { return ""; }
+        while p < bytes.len() && bytes[p] != 10 { p += 1; }
+        p += 1;
+        i += 1;
+    }
+    cp
+}
+
+fn gradle_package() -> Package {
+    Package { url: "https://services.gradle.org/distributions/gradle-8.9-bin.zip",
+        digest: "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab",
+        name: "Gradle 8.9", limit: 136114148 }
+}
+fn gradle_dist() -> &str {
+    if !sys.is_file(data(str_concat("gradle-8.9/.verified-",gradle_package().digest))) ||
+       !sys.is_file(data("gradle-8.9/lib/gradle-launcher-8.9.jar")) { return ""; }
+    sys.which(data("gradle-8.9/bin/gradle"))
+}
+fn gradle_path(a: &Android, java: &str) -> &str {
+    if empty(java) || empty(a.gradle_sdk) || !sys.is_file(data("gradle-home/.agp-8.7.3-ready")) { return ""; }
+    gradle_dist()
+}
+
+fn environment(a: &Android, java: &str, cp: &str) -> &str {
+    let gradle = gradle_path(a,java);
+    let sdk = if empty(gradle) { a.sdk } else { a.gradle_sdk };
+    let mut path = sys.env("PATH");
+    let mut result = field("JAVA_HOME",java);
+    result = append(result,",",field("ANDROID_HOME",sdk));
+    result = append(result,",",field("ANDROID_SDK_ROOT",sdk));
+    result = append(result,",",field("BS_ANDROID_JAR",a.jar));
+    result = append(result,",",field("BS_ADB",a.adb));
+    result = append(result,",",field("BS_EMULATOR",a.emulator));
+    result = append(result,",",field("BS_GRADLE",gradle));
+    if !empty(cp) {
+        result = append(result,",",field("BS_KOTLIN_CP",cp));
+        result = append(result,",",field("BS_KOTLIN_STDLIB",kotlin_path(2)));
+        result = append(result,",",field("BS_R8",kotlin_path(8)));
+    }
+    if !empty(gradle) {
+        result = append(result,",",field("GRADLE_USER_HOME",data("gradle-home")));
+        path = append(sys.parent(gradle),":",path);
+    }
+    if !empty(a.emulator) { path = append(sys.parent(a.emulator),":",path); }
+    if !empty(a.adb) { path = append(sys.parent(a.adb),":",path); }
+    if !empty(java) { path = append(sys.join(java,"bin"),":",path); }
+    path = append(a.tools,":",path);
+    json.cat("{",append(result,",",field("PATH",path)),"}")
+}
+
+fn requires_terms(component: &str, a: &Android) -> bool {
+    if str_eq(component,"adb") { return true; }
+    if str_eq(component,"gradle") { return empty(a.platform35) || empty(a.tools34); }
+    (str_eq(component,"java") || str_eq(component,"kotlin")) && (empty(a.jar) || empty(a.tools))
+}
+
+fn plan(component: &str, a: &Android, java: &str, cp: &str) -> &str {
+    let mut items = "";
+    let gradle = str_eq(component,"gradle");
+    if empty(java) { items = "Temurin JDK 17"; }
+    if (gradle && empty(a.platform35)) || (!gradle && empty(a.jar)) {
+        items = append(items,", ","Android API 35");
+    }
+    if (gradle && empty(a.tools34)) || (!gradle && empty(a.tools)) {
+        items = append(items,", ","Build Tools 34");
+    }
+    if str_eq(component,"kotlin") && empty(cp) {
+        items = append(items,", ","Kotlin 2.1.21 and D8");
+    }
+    if gradle && empty(gradle_dist()) { items = append(items,", ","Gradle 8.9"); }
+    items
+}
+
+fn guest_running() -> bool {
+    if mac() || !sys.is_dir(data("guest")) || !sys.is_file(binary("runner")) { return false; }
+    let mut args: Vec<&str> = Vec.new();
+    args.push(binary("runner"));
+    args.push("--status");
+    let check = sys.run(&args,data("guest"),"",5000,4096);
+    check.code == 0 && (starts(check.out,"starting") || starts(check.out,"ready"))
+}
+
+fn status(a: &Android, j: &str, cp: &str) -> &str {
+    let java = !empty(j) && !empty(a.jar) && !empty(a.tools);
+    let gradle = gradle_path(a,j);
+    let mut details = str_concat("JDK: ",or_path(j,"missing"));
+    details = json.cat(details,"\nAndroid platform: ",or_path(a.jar,"missing"));
+    details = json.cat(details,"\nBuild Tools: ",or_path(a.tools,"missing"));
+    details = json.cat(details,"\nADB: ",or_path(a.adb,"missing"));
+    details = json.cat(details,"\nKotlin: ",if empty(cp) { "missing or damaged" } else { kotlin_dir() });
+    details = json.cat(details,"\nGradle: ",or_path(gradle,"optional"));
+    let mut guest = false;
+    let mut guest_info = "Virtual device not installed.";
+    let runner = !mac() && !empty(sys.which("qemu-system-x86_64")) && !empty(sys.which(binary("runner")));
+    if !mac() && sys.is_dir(data("guest")) && !empty(sys.which(binary("provision"))) {
+        let mut args: Vec<&str> = Vec.new();
+        args.push(binary("provision"));
+        args.push("--check");
+        let check = sys.run(&args,sys.env("BS_DATA"),"",10000,4096);
+        guest = check.code == 0;
+        guest_info = str_concat(check.out,check.err);
+    }
+    let mut result = str_concat("{\"java\":",truth(java));
+    result = json.cat(result,",\"kotlin\":",truth(java && !empty(cp)));
+    result = json.cat(result,",\"adb\":",truth(!empty(a.adb)));
+    result = json.cat(result,",\"gradle\":",truth(!empty(gradle)));
+    result = json.cat(result,",\"guest\":",truth(guest));
+    result = json.cat(result,",\"runnerAvailable\":",truth(runner));
+    result = json.cat(result,",\"guestDetails\":",json.quote(guest_info));
+    result = json.cat(result,",\"details\":",json.quote(details));
+    result = json.cat(result,",\"javaPlan\":",json.quote(plan("java",a,j,cp)));
+    result = json.cat(result,",\"kotlinPlan\":",json.quote(plan("kotlin",a,j,cp)));
+    result = json.cat(result,",\"gradlePlan\":",json.quote(plan("gradle",a,j,cp)));
+    result = json.cat(result,",\"javaNeedsSDK\":",truth(requires_terms("java",a)));
+    result = json.cat(result,",\"kotlinNeedsSDK\":",truth(requires_terms("kotlin",a)));
+    result = json.cat(result,",\"gradleNeedsSDK\":",truth(requires_terms("gradle",a)));
+    str_concat(result,"}")
+}
+
+fn main() -> i32 {
+    let op = args_get(1);
+    let a = android();
+    let j = jdk();
+    let cp = kotlin_classpath();
+    if str_eq(op,"env") { println_str(environment(&a,j,cp)); }
+    else { println_str(status(&a,j,cp)); }
+    0
+}
