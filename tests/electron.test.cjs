@@ -92,3 +92,21 @@ test('close reaps active router calls and rejects queued requests', { timeout: 6
   const pid = Number(fs.readFileSync(marker))
   assert.throws(() => process.kill(pid, 0), {code:'ESRCH'})
 })
+
+test('missing router fails before opening an empty editor', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodroid-empty-'))
+  t.after(() => fs.rmSync(root, {recursive:true}))
+  assert.throws(() => startHost(root), /npm run build:native/)
+})
+
+test('router disappearing after launch rejects without blocking further requests', async t => {
+  const {root, host} = fixture(t)
+  const router = path.join(root, 'build/router')
+  fs.renameSync(router, router + '.moved')
+  try {
+    await assert.rejects(host.request('analyze', {text:'x'.repeat(200000)}), /ENOENT/)
+  } finally {
+    fs.renameSync(router + '.moved', router)
+  }
+  assert.deepEqual((await host.request('info')).args, ['info','/tmp/My Project; $HOME'])
+})

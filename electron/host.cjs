@@ -12,7 +12,6 @@ function projectPath(args, defaultApp = false) {
   return value ? path.resolve(value) : null
 }
 
-
 function hostPath(inherited, platform = process.platform) {
   const defaults = platform === 'darwin'
     ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
@@ -29,6 +28,12 @@ const operations = new Set([
 const MiB = 1024 * 1024
 
 function startHost(root, project) {
+  const router = path.join(root, 'build/router')
+  try {
+    fs.accessSync(router, fs.constants.X_OK)
+  } catch {
+    throw new Error('Cannot start the native router. Repair the installation or run npm run build:native in a source checkout.')
+  }
   const mac = process.platform === 'darwin'
   const home = os.homedir()
   const data = mac ? path.join(home, 'Library', 'Application Support') :
@@ -54,7 +59,7 @@ function startHost(root, project) {
       project = null
     }
     return new Promise((resolve, reject) => {
-      const child = spawn(path.join(env.BS_BIN, 'router'), args, {
+      const child = spawn(router, args, {
         cwd: root, env, detached: true, stdio: ['pipe', 'pipe', 'inherit']
       })
       let output = '', length = 0, error
@@ -65,6 +70,7 @@ function startHost(root, project) {
           // The router and its synchronous children are one process group.
           try { process.kill(-child.pid, 'SIGKILL') } catch { /* already exited */ }
         }
+        child.stdin.destroy()
         child.stdout.destroy()
       }
       const job = { cancel, done: new Promise(done => child.once('close', done)) }
@@ -75,8 +81,9 @@ function startHost(root, project) {
         if (length > 32 * MiB) cancel('Studio response too large')
         else output += chunk
       })
-      child.on('error', err => { error = err })
-      child.stdin.on('error', err => { if (err.code !== 'EPIPE') error = err })
+      child.on('error', err => { error ??= err })
+      child.stdout.on('error', err => cancel(err.message))
+      child.stdin.on('error', err => { if (err.code !== 'EPIPE') cancel(err.message) })
       child.on('close', (code, signal) => {
         clearTimeout(timer)
         active.delete(job)
