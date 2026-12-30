@@ -153,3 +153,42 @@ test('APK and DEX reuse require matching content, inputs and generated resource 
     assert.ok(symbol.ok, symbol.log)
     assert.doesNotMatch(symbol.log, /cache hit/)
   })
+
+test('only the declared local class JARs are compiled, dexed and cached', {
+  skip: !hasSdk || !fs.existsSync(path.join(bin, 'deps'))
+}, t => {
+  const {create, build, root, env} = fixture(t)
+  create()
+  const libs = path.join(root, 'app/libs')
+  const source = path.join(env.HOME, 'Dependency.java')
+  const classes = path.join(env.HOME, 'classes')
+  fs.mkdirSync(libs)
+  fs.mkdirSync(classes)
+  function makeJar(type) {
+    fs.writeFileSync(source, 'package lib; public class Dependency { public static class ' + type + ' {} }')
+    fs.rmSync(path.join(classes, 'lib'), {recursive:true, force:true})
+    execFileSync('javac', ['-source', '8', '-target', '8', '-Xlint:-options', '-proc:none', '-d', classes, source])
+    execFileSync('jar', ['cf', path.join(libs, 'local demo.jar'), '-C', classes, '.'])
+  }
+  makeJar('First')
+  fs.writeFileSync(path.join(root, 'app/src/main/java/com/demo/timer/Extra.java'),
+    'package com.demo.timer; public class Extra { lib.Dependency dependency; }')
+  fs.appendFileSync(path.join(root, 'app/build.gradle'),
+    "\ndependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }\n")
+  assert.ok(verify(build()).includes('Llib/Dependency$First;'))
+  assert.match(build().log, /APK cache hit/)
+  makeJar('Second')
+  const edited = build()
+  assert.doesNotMatch(edited.log, /cache hit/)
+  assert.ok(verify(edited).includes('Llib/Dependency$Second;'))
+})
+
+test('custom app behavior requires Gradle and Kotlin is never downloaded by the builder', t => {
+  const {create, root, env, build} = fixture(t)
+  create('kotlin')
+  delete env.BS_KOTLIN_CP
+  delete env.BS_GRADLE
+  assert.match(build().log, /Install Kotlin tools/)
+  fs.appendFileSync(path.join(root, 'app/build.gradle'), '\nandroid { productFlavors { demo {} } }\n')
+  assert.match(build().log, /Gradle/)
+})
