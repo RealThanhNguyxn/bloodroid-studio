@@ -1,4 +1,4 @@
-// Run in Electron. Substitute only the dialog responses and the linked Python app.
+// Run in Electron. Substitute only the dialog responses and the router executable.
 const { app, BrowserWindow, dialog } = require('electron')
 const assert = require('node:assert/strict')
 const { once } = require('node:events')
@@ -9,25 +9,17 @@ const path = require('node:path')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodroid-desktop-'))
 app.setPath('userData', root)
 app.getAppPath = () => root
-fs.writeFileSync(path.join(root, 'server.py'), `
-import http.server, os, sys, threading
-from pathlib import Path
-assert sys.argv == ['server.py', '--port', '0'], sys.argv
-assert '/usr/lib/android-sdk/build-tools/debian' in os.environ['PATH'].split(':')
-Path('pid').write_text(str(os.getpid()))
-class Handler(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/html')
-        self.send_header('X-Other-Port', str(other.server_port))
-        self.end_headers()
-        self.wfile.write(b'<title>Desktop test</title><body>Ready</body>')
-other = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-threading.Thread(target=other.serve_forever, daemon=True).start()
-server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
-print(f'BLOODROID_URL=http://127.0.0.1:{server.server_port}/?token=abc', flush=True)
-server.serve_forever()
-`)
+fs.mkdirSync(path.join(root, 'web'))
+fs.writeFileSync(path.join(root, 'web/index.html'),
+  '<title>Studio</title><script type="module" src="/test.js"></script><body>Loading</body>')
+fs.writeFileSync(path.join(root, 'web/test.js'), "document.body.innerText = 'Ready'")
+fs.mkdirSync(path.join(root, 'build'))
+fs.writeFileSync(path.join(root, 'build/router'), `#!/usr/bin/env node
+const fs = require('node:fs')
+const request = JSON.parse(fs.readFileSync(0, 'utf8'))
+if (process.argv[2] === 'shutdown') fs.writeFileSync('shutdown', process.env.BS_SESSION)
+console.log(JSON.stringify({argv:process.argv.slice(2),request}))
+`, { mode: 0o755 })
 const selections = ['/tmp/Second project', null]
 dialog.showOpenDialog = async (...args) => {
   assert.deepEqual(args.at(-1).properties, ['openDirectory'])
@@ -61,19 +53,31 @@ app.once('browser-window-created', async (_event, win) => {
   const result = await web.executeJavaScript(`(async () => {
     const selected = await window.bloodroid.chooseDirectory()
     const canceled = await window.bloodroid.chooseDirectory()
-    const other = new URL(location.href)
-    other.port = (await fetch('/api')).headers.get('X-Other-Port')
-    const blocked = await fetch(other, {mode: 'no-cors'}).then(() => false, () => true)
+    const info = await window.bloodroid.request('info', { greeting: 'Hello 🧋' })
+    const denied = await window.bloodroid.request('shutdown').then(() => false, () => true)
+    const blocked = await fetch('https://example.invalid/').then(() => false, () => true)
     const popup = window.open('/popup') === null
     location.href = '/navigate'
-    return [location.search, typeof require, typeof process, Object.keys(window.bloodroid),
-            selected, canceled, blocked, popup]
+    return [location.href, typeof require, typeof process, Object.keys(window.bloodroid).sort(),
+            info, denied, selected, canceled, blocked, popup]
   })()`)
-  assert.deepEqual(result, ['?token=abc', 'undefined', 'undefined', ['chooseDirectory'],
-    '/tmp/Second project', null, true, true])
+  assert.deepEqual(result, ['app://studio/index.html', 'undefined', 'undefined',
+    ['chooseDirectory', 'platform', 'request'], {argv:['info'],request:{greeting:'Hello 🧋'}},
+    true, '/tmp/Second project', null, true, true])
   await new Promise(resolve => setTimeout(resolve, 100))
-  assert.equal(new URL(web.getURL()).pathname, '/')
+  assert.equal(web.getURL(), 'app://studio/index.html')
   assert.equal(BrowserWindow.getAllWindows().length, 1)
+  // A different window with the same preload cannot invoke this window's IPC.
+  const other = new BrowserWindow({show:false, webPreferences: {
+    sandbox:true, contextIsolation:true, preload:path.resolve(__dirname, '../electron/preload.cjs')
+  }})
+  await other.loadURL('about:blank')
+  try {
+    assert.equal(await other.webContents.executeJavaScript('bloodroid.chooseDirectory()'), null)
+    await assert.rejects(other.webContents.executeJavaScript("bloodroid.request('info')"), /Untrusted/)
+  } finally {
+    other.destroy()
+  }
   await web.executeJavaScript(`window.addEventListener('beforeunload', event => {
     event.preventDefault()
     event.returnValue = true
@@ -92,8 +96,8 @@ app.on('quit', () => {
   try {
     assert.ok(passed)
     assert.equal(prompts, 2)
-    const pid = Number(fs.readFileSync(path.join(root, 'pid')))
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+    const session = fs.readFileSync(path.join(root, 'shutdown'), 'utf8')
+    assert.ok(session && !fs.existsSync(session))
     console.log('Desktop smoke test passed')
   } catch (error) {
     console.error(error)

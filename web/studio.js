@@ -6,7 +6,6 @@ import {icon} from './icons.js'
 const $ = id => document.getElementById(id)
 const all = selector => document.querySelectorAll(selector)
 const mac = window.bloodroid?.platform==='darwin'
-const token = new URLSearchParams(location.search).get('token')
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
 const tabs = new Map(), folded = new Set(), resources = new Map()
@@ -41,13 +40,7 @@ function warn(error) {
 }
 window.onunhandledrejection = e => warn(e.reason)
 async function api(op, args = {}) {
-  const res = await fetch('/api/'+op, {
-    method:'POST', headers:{'Content-Type':'application/json','X-Session':token},
-    body:JSON.stringify({key:project?.key,...args})
-  })
-  const data = await res.json()
-  if (!res.ok) throw Error(data.error || 'Request failed')
-  return data
+  return window.bloodroid.request(op, {key:project?.key,...args})
 }
 
 const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})

@@ -1,5 +1,6 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, protocol } = require('electron')
 const { existsSync } = require('node:fs')
+const { readFile } = require('node:fs/promises')
 const path = require('node:path')
 const { projectPath, startHost } = require('./host.cjs')
 
@@ -28,7 +29,7 @@ app.on('will-quit', event => {
   event.preventDefault()
   if (quitting) return
   quitting = true
-  host.stop().then(() => app.exit(exitCode))
+  host.stop().catch(error => console.error(error.message)).finally(() => app.exit(exitCode))
 })
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.quit())
 
@@ -38,7 +39,32 @@ async function chooseDirectory(parent) {
   return result.canceled ? null : result.filePaths[0] ?? null
 }
 
-function restrictWindow(win, address) {
+const page = 'app://studio/index.html'
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+])
+
+const mime = { html:'text/html', js:'text/javascript', css:'text/css', svg:'image/svg+xml' }
+const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+  "img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+
+async function asset({ url, method }) {
+  const file = /^app:\/\/studio\/([a-z0-9_-]+\.(html|css|js|svg))$/.exec(url)
+  if (file && method === 'GET') {
+    try {
+      const body = await readFile(path.join(app.getAppPath(), 'web', file[1]))
+      return new Response(body, { headers: {
+        'Content-Type': mime[file[2]] + '; charset=UTF-8',
+        'Content-Security-Policy': policy,
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer'
+      } })
+    } catch { /* missing resource */ }
+  }
+  return new Response(null, { status: 404 })
+}
+
+function restrictWindow(win) {
   const web = win.webContents
   const session = web.session
   const deny = event => event.preventDefault()
@@ -49,26 +75,28 @@ function restrictWindow(win, address) {
   session.setPermissionRequestHandler((_web, _permission, respond) => respond(false))
   session.setPermissionCheckHandler(() => false)
   session.setDevicePermissionHandler(() => false)
+  session.protocol.handle('app', asset)
   session.webRequest.onBeforeRequest(({ url, resourceType }, respond) => {
-    const allowed = url.startsWith(address.origin + '/') && resourceType !== 'subFrame'
+    const allowed = resourceType === 'mainFrame' ? url === page :
+      resourceType !== 'subFrame' && url.startsWith('app://studio/')
     respond({ cancel: !allowed })
   })
-  session.webRequest.onHeadersReceived(({ resourceType, responseHeaders }, respond) => {
-    if (resourceType !== 'mainFrame') return respond({})
-    const policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-      "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'none'"
-    respond({ responseHeaders: {
-      ...responseHeaders,
-      'Content-Security-Policy': [policy, ...(responseHeaders['Content-Security-Policy'] || [])],
-      'Referrer-Policy': ['no-referrer']
-    } })
+  function trusted(event) {
+    const frame = event.senderFrame
+    return !win.isDestroyed() && event.sender === web && frame &&
+      frame === web.mainFrame && frame.url === page
+  }
+  ipcMain.handle('bloodroid:request', async (event, op, args) => {
+    if (!trusted(event)) return { error: 'Untrusted Studio window' }
+    try {
+      return await host.request(op, args)
+    } catch (error) {
+      return { error: error.message }
+    }
   })
-
   let selecting = false
   ipcMain.handle('bloodroid:choose-directory', async event => {
-    const frame = event.senderFrame
-    if (selecting || win.isDestroyed() || event.sender !== web || !frame ||
-        frame !== web.mainFrame || new URL(frame.url).origin !== address.origin) return null
+    if (selecting || !trusted(event)) return null
     selecting = true
     try {
       return await chooseDirectory(win)
@@ -104,15 +132,9 @@ function confirmUnsavedClose(win) {
 }
 
 async function launch() {
-  // Overlap Python startup and project scanning with Chromium initialization.
-  const ready = app.whenReady()
-  const args = process.argv.slice(1)
-  const project = projectPath(args, process.defaultApp)
-
+  const project = projectPath(process.argv.slice(1), process.defaultApp)
+  await app.whenReady()
   host = startHost(app.getAppPath(), project)
-  const [address] = await Promise.all([host.ready, ready])
-  if (quitting) return
-  host.closed.then(fail)
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([
     {role: 'appMenu'}, {role: 'editMenu'}, {role: 'windowMenu'}
   ]) : null)
@@ -132,14 +154,13 @@ async function launch() {
       spellcheck: false
     }
   })
-  restrictWindow(win, address)
+  restrictWindow(win)
   confirmUnsavedClose(win)
   win.once('ready-to-show', () => win.show())
   win.webContents.on('render-process-gone', () => fail(new Error('The editor stopped unexpectedly.')))
   try {
-    await win.loadURL(address.href)
+    await win.loadURL(page)
   } catch {
-    // Electron's original error may include the private startup token.
     fail(new Error('Could not load the local editor.'))
   }
 }
