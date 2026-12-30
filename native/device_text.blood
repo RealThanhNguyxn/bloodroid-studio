@@ -1,16 +1,3 @@
-// Borrow byte ranges from immutable request/process output. Blood's seed
-// represents &str as (data, length) on all three supported 64-bit targets.
-// Pushing each UTF-8 byte as a char would encode non-ASCII text a second time.
-pub fn part(s: &str, start: usize, end: usize) -> &str {
-    if start >= end || end > str_len(s) as usize { return ""; }
-    let mut view: &str = "";
-    @unsafe {
-        let addr = (&mut view as *mut &str) as usize;
-        ptr_write_i64(addr as u64, ((s as *const u8) as usize + start) as i64);
-        ptr_write_i64((addr + 8) as u64, (end - start) as i64);
-    }
-    view
-}
 
 pub fn trim(s: &str) -> &str {
     let b = s.as_bytes();
@@ -18,7 +5,7 @@ pub fn trim(s: &str) -> &str {
     let mut end = b.len();
     while start < end && b[start] <= 32 { start += 1; }
     while start < end && b[end - 1] <= 32 { end -= 1; }
-    part(s, start, end)
+    sys.slice(s, start, end)
 }
 
 // ADB uses spaces and tabs in columns, CRLF or LF between rows.
@@ -30,7 +17,7 @@ pub fn split(s: &str, lines: bool) -> Vec<&str> {
     while i <= b.len() {
         if i == b.len() || b[i] == 10 || (!lines && b[i] <= 32) {
             if i > start {
-                let field = trim(part(s, start, i));
+                let field = trim(sys.slice(s, start, i));
                 if !field.is_empty() { fields.push(field); }
             }
             start = i + 1;
@@ -98,9 +85,9 @@ pub fn java_name(s: &str, package: bool) -> bool {
 pub fn component(package: &str, activity: &str) -> &str {
     let prefix = str_concat(package, "/");
     let mut name = activity;
-    if name.starts_with(prefix) { name = part(name, str_len(prefix) as usize, str_len(name) as usize); }
+    if name.starts_with(prefix) { name = sys.slice(name, str_len(prefix) as usize, str_len(name) as usize); }
     let rel = name.starts_with(".");
-    let class = if rel { part(name, 1, str_len(name) as usize) } else { name };
+    let class = if rel { sys.slice(name, 1, str_len(name) as usize) } else { name };
     if !java_name(class, false) { return ""; }
     if !name.contains(".") { name = str_concat(".", name); }
     str_concat(prefix, name)
@@ -113,9 +100,36 @@ pub fn command(s: &str) -> bool {
     let b = s.as_bytes();
     let mut i: usize = 8;
     while i < b.len() {
-        if b[i] == 58 { return i > 8 && number(part(s, i + 1, b.len()), 2147483647, false); }
+        if b[i] == 58 { return i > 8 && number(sys.slice(s, i + 1, b.len()), 2147483647, false); }
         if !word(b[i]) && b[i] != 36 && b[i] != 46 { return false; }
         i += 1;
     }
     false
+}
+
+// The screenshot travels as one binary stdout stream. Never write it to disk.
+pub fn png(data: &str) -> bool {
+    let b = data.as_bytes();
+    b.len() >= 8 && b.len() <= 16777216 && b[0] == 137 && b[1] == 80 && b[2] == 78 &&
+        b[3] == 71 && b[4] == 13 && b[5] == 10 && b[6] == 26 && b[7] == 10
+}
+
+pub fn base64(data: &str) -> &str {
+    let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".as_bytes();
+    let b = data.as_bytes();
+    let mut out = String.new();
+    let mut i: usize = 0;
+    while i < b.len() {
+        let x = b[i] as usize;
+        let y = if i + 1 < b.len() { b[i + 1] as usize } else { 0 };
+        let z = if i + 2 < b.len() { b[i + 2] as usize } else { 0 };
+        out.push(chars[x / 4] as char);
+        out.push(chars[(x % 4) * 16 + y / 16] as char);
+        if i + 1 < b.len() { out.push(chars[(y % 16) * 4 + z / 64] as char); }
+        else { out.push(61 as char); }
+        if i + 2 < b.len() { out.push(chars[z % 64] as char); }
+        else { out.push(61 as char); }
+        i += 3;
+    }
+    out.as_str()
 }
