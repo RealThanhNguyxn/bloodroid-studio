@@ -1,5 +1,11 @@
 # Devices and debugging
 
+The Ubuntu package supplies ADB and QEMU. Use **Devices → Start virtual device** for a local Android 9 session. Review the [image download](../guest/IMAGE.md) and start the device after installation. When the [Blood runner](../guest/RUN.md) reports ready, choose **Android 9 · Studio**. The host uses a private ADB socket for this target and preserves the system ADB server for other devices.
+
+Choose **View screen** from Devices or Build for the selected target. Studio refreshes the screenshot about once per second plus capture time. Click the image to tap. Back, Home and Wake send Android key events. Close the panel to end capture. No screenshots are written to disk by this feature. Use **Stop virtual device** to discard guest changes. Use disposable data on a trusted computer because other local processes can reach the loopback device port.
+
+## Developer setup for external Android tools
+
 `devices.py` uses the Python standard library and the installed Android SDK.
 Set `ANDROID_HOME` to the SDK directory, or put `platform-tools/adb` and
 optionally `emulator/emulator` on `PATH`. The module checks `ANDROID_HOME`,
@@ -56,7 +62,7 @@ To attach manually with a local ADB server, run that command from a JDK
 when no other debugger is attached. The app keeps running while you attach.
 A successful device action confirms the forward is ready.
 
-Disconnect the debugger when done. For a newly created forward, run the
+Studio detaches and removes its own forwards on exit. For a manual integration with the system ADB server, disconnect the debugger when done. For a newly created forward, run the
 specific `adb -s SERIAL forward --remove tcp:PORT` command shown in the log.
 Existing forwards are left alone. After an app restart the PID can change,
 so request Debug again.

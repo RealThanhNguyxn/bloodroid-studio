@@ -1,14 +1,27 @@
 # Integration checks
 
-The Linux x86-64 integration was tested on Ubuntu 24.04. A fresh clone of the feature branch preserved executable modes and the Electron PNG icon, fetched the pinned Blood files and built both executables. The compiler, runtime source, SDK, test fixtures and npm dependencies are excluded from the packaged application.
+## Ubuntu 24.04 x86-64
 
-- The Python suite includes native tests, Chromium editor and preview tests, workspace authorization and conflict handling, real SDK and JVM tests, and fixture-driven Android tool tests. The GUI test created a second project, edited resources, searched unsaved changes, saved, jumped to a diagnostic and built a signed APK.
-- Six Node tests covered the host and package. A desktop smoke test checked renderer isolation, the native chooser bridge, blocked navigation, unsaved-close behavior and process cleanup. A staged Electron app built the timer project. The VM lacked Chromium sandbox support, so the disposable Xvfb test harness disabled the OS sandbox externally. The launcher keeps sandboxing enabled. See [desktop details](electron.md).
-- The Ubuntu Android 23 platform, aapt, javac, dx, zipalign and apksigner produced a 16,998-byte debug APK. Signature verification passed for v1, v2 and v3. The launcher was `com.example.orbit.MainActivity`. Gradle 8.9 with AGP 8.7.3 passed task listing, manifest processing, resource generation and signing checks. Full Gradle assembly stopped at the missing Android 35 platform.
-- The emulator launch attempt reported a missing emulator executable. There were no AVDs or connected ADB targets. Google SDK packages required license acceptance and were left uninstalled. Device installation, app execution, Logcat and Android debugging were exercised with command fixtures only. A separate live JVM test attached JDB, hit a breakpoint, inspected locals, stepped and detached.
+The verification build used the feature branch at `9c0ee2f`. A clean export from GitHub compiled with the pinned Blood compiler produced five native programs byte-for-byte identical to those extracted from the installer. The 99,689,060-byte review package has SHA-256 `52f15e9546cf763213537b0f59a8385fa455bca57b28ea4a712fa6c2d45d1325`. Rebuilding the archive can change container timestamps.
+
+- **95 Python and Chromium tests** passed with Playwright, `STUDIO_APK=1` and a local Kotlin tool cache. They cover host authorization, edits, unsaved search, navigation, diagnostics, XML preview, project switching, both templates, actual signed APK builds, setup cancellation and retry, simulated SDK installation, and device routing. The [README](../README.md#verify) gives the commands.
+- **Seven Node tests** and the Electron smoke test passed. A disposable Xvfb development harness disabled the OS sandbox externally because the host disallowed user namespaces. The packaged launcher keeps the sandbox enabled. See the [installed Ubuntu checks](installer.md) for the separate APT and sandbox validation.
+- **Fresh-profile Kotlin setup** was exercised using the extracted Electron application. The initial direct build offered setup. The user-initiated download verified Kotlin 2.1.21 and D8. The second build produced a zip-aligned APK with v1, v2 and v3 signatures. D8 warned about newer Java types missing from Ubuntu's Android 23 platform. See [direct builder limits](android-build.md).
+- **SDK and Gradle** review fetched and showed both verified Google agreements. Acceptance was disabled initially. Consent and SDK installation were tested with fixtures. No real Google SDK licenses were accepted. The Gradle distribution and command-line tools ZIP checksums and online/offline plugin resolution were verified separately. Task discovery, manifest processing, resource generation and signing checks passed. Full Gradle assembly requires the licensed API 35 platform and remains unverified.
+- **Native guest** checks passed for the provisioner, image builder and runner self-test. The [provisioning tests](../guest/IMAGE.md) exercised failed and interrupted transfers, retries, corrupt input, file hashes, overwrite refusal, and read/write access to the ext4 image. The verified 966 MB distribution was downloaded and assembled locally. The ISO and virtual disk are excluded from both Git and the installer.
+
+## Android run and debug
+
+The initial host lacked Google's emulator executable and configured AVDs. The [Blood runner](../guest/RUN.md) booted Android-x86 9.0-r2 on QEMU with software emulation and a private ADB server. A standalone cold boot took about 251 seconds and the first APK installation took about 140 seconds. Contending software emulators can take substantially longer.
+
+- Java and Kotlin starter APKs installed and launched. The installed Java APK matched the input SHA-256. The timer counted down from 25:00, paused and reset to 25:00.
+- The Studio host attached JDB to the Android app over JDWP, listed the main thread and retrieved Logcat. Stop removed the app process and the owned forward. A separate JVM test hit a breakpoint, read locals, stepped and detached.
+- Physical USB, KVM acceleration and Google AVD execution were not tested. Android 9 is suitable for isolated compatibility tests only. Test current Android behavior on an appropriate newer device.
+
+![Orbit counting down on the Android-x86 guest](orbit-android.png)
 
 ## Performance
 
-The two final optimized executables measured **47,744 bytes** for the document engine and **55,936 bytes** for the Android index. All 17 core and five index comparison fixtures matched the seed release builds. Earlier benchmark snapshots in [perf](../perf/README.md) identify their specific revisions. A packaged Linux build measured 87.0 MiB compressed and 265.3 MiB unpacked, including Electron.
+The two final optimized executables measured **47,744 bytes** for the document engine and **55,936 bytes** for the Android index. All 17 core and five index comparison fixtures matched the seed release builds. Earlier benchmark snapshots in [perf](../perf/README.md) identify their specific revisions. An earlier portable Linux build measured 87.0 MiB compressed and 265.3 MiB unpacked, including Electron.
 
 `python perf/workspace.py` measured 21 iterations after two warmups on Chromium 161 with a generated eight-file project, 1,963 bytes of Java and a 1440 × 900 viewport. Median and p95 were 36.0 and 37.9 ms for an input event through updated keyword markup, and 64.2 and 65.5 ms for a query change through new search results. These include the 20 ms and 60 ms delays used for small inputs, loopback requests, native work and DOM updates. They exclude physical input, screen presentation and Electron startup. Hardware and workload affect these results.

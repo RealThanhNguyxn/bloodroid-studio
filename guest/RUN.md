@@ -1,7 +1,7 @@
 # Run Android apps on the Studio guest
 
 Use the IDE's virtual device setup to [provision Android-x86](IMAGE.md).
-Start the guest and wait for it to be ready. Select `127.0.0.1:15555`
+Start the guest and wait for it to be ready. Select **Android 9 · Studio** (private ADB target `127.0.0.1:15555`)
 for Run, Debug, Logcat and Stop. The IDE can deploy any signed APK
 compatible with the guest's Android 9 (API 28) and x86 architecture.
 The runner leaves the welcome screen and all consent choices alone.

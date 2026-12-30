@@ -9,6 +9,8 @@ builds, or install the Android SDK and Gradle for projects using the Android
 Gradle Plugin. Neither choice requires a shell, a separate installer, or a
 change to your login environment.
 
+![Installed and optional components in Studio setup](setup.png)
+
 ## Android SDK and Gradle
 
 1. Review the two agreements shown in Studio. Google publishes separate

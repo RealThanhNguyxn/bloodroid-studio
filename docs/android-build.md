@@ -1,5 +1,7 @@
 # Android debug builds
 
+![Kotlin activity and live XML preview in Electron](kotlin.png)
+
 ## Getting started in Studio
 
 The Ubuntu package supplies the Java and Android tools needed to build a
