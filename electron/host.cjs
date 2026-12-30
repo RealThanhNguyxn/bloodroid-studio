@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process')
 const path = require('node:path')
-const { createInterface } = require('node:readline')
+const fs = require('node:fs')
+const os = require('node:os')
 
 function projectPath(args, defaultApp = false) {
   // In development Electron switches can precede the app entry point.
@@ -11,13 +12,6 @@ function projectPath(args, defaultApp = false) {
   return value ? path.resolve(value) : null
 }
 
-function localURL(value) {
-  // Require the literal IPv4 loopback spelling, with no userinfo or alternate hosts.
-  if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/[^\s\\]*$/.test(value) || !URL.canParse(value)) {
-    throw new Error('Invalid local server address')
-  }
-  return new URL(value)
-}
 
 function hostPath(inherited, platform = process.platform) {
   const defaults = platform === 'darwin'
@@ -27,66 +21,115 @@ function hostPath(inherited, platform = process.platform) {
   return [...new Set([...paths, ...defaults])].join(path.delimiter)
 }
 
-function startHost(root, project, timeout = 20000) {
-  const mac = process.platform === 'darwin' && !!process.resourcesPath
-  const resources = path.dirname(root)
-  const bundled = mac && require('node:fs').existsSync(path.join(resources, 'cacert.pem'))
-  const python = bundled ? path.join(resources,'python-'+process.arch,'bin','python3.12') : 'python3'
-  const env = {...process.env, PATH: hostPath(process.env.PATH), PYTHONDONTWRITEBYTECODE:'1'}
-  if (mac) {
-    delete env.PYTHONPATH
-    delete env.PYTHONHOME
-    env.PYTHONNOUSERSITE = '1'
-    if (bundled) env.SSL_CERT_FILE = path.join(resources, 'cacert.pem')
-    env.XDG_DATA_HOME = path.join(require('node:os').homedir(), 'Library', 'Application Support')
+const operations = new Set([
+  'info', 'open', 'create', 'refresh', 'read', 'save', 'analyze', 'index', 'search',
+  'tools', 'install', 'license', 'progress', 'cancel', 'virtual', 'execute', 'screen',
+  'devices', 'debug'
+])
+const MiB = 1024 * 1024
+
+function startHost(root, project) {
+  const mac = process.platform === 'darwin'
+  const home = os.homedir()
+  const data = mac ? path.join(home, 'Library', 'Application Support') :
+    path.isAbsolute(process.env.XDG_DATA_HOME || '') ? process.env.XDG_DATA_HOME : path.join(home, '.local/share')
+  const env = {
+    ...process.env, PATH: hostPath(process.env.PATH),
+    BS_APP: root, BS_BIN: path.join(root, 'build'),
+    BS_SESSION: fs.mkdtempSync(path.resolve(os.tmpdir(), 'bloodroid-')),
+    BS_DATA: path.join(data, 'bloodroid-studio'),
+    BS_OS: mac ? 'mac' : 'linux', BS_ARCH: process.arch
   }
-  const args = ['server.py', '--port', '0']
-  if (project) args.push('--project', project)
-  const child = spawn(python, args, {
-    cwd: root,
-    env,
-    stdio: ['ignore', 'pipe', 'inherit']
-  })
-  const lines = createInterface({ input: child.stdout })
-  const closed = new Promise(resolve => {
-    child.once('error', resolve)
-    child.once('exit', (code, signal) => resolve(new Error(`Server exited (${signal ?? code})`)))
-  })
-  let stopping = false
-  function stop() {
-    if (!stopping && child.pid && child.exitCode === null && !child.signalCode) {
-      stopping = true
-      child.kill()
-      const force = setTimeout(() => child.kill('SIGKILL'), 1500)
-      closed.then(() => clearTimeout(force))
+  delete env.BS_PROJECT
+  delete env.BS_KEY
+
+  const queue = []
+  const active = new Set()
+  let stopping, queuedBytes = 0
+
+  function invoke(op, body, timeout) {
+    const args = [op]
+    if (op === 'info' && project) {
+      args.push(project)
+      project = null
     }
-    return closed
+    return new Promise((resolve, reject) => {
+      const child = spawn(path.join(env.BS_BIN, 'router'), args, {
+        cwd: root, env, detached: true, stdio: ['pipe', 'pipe', 'inherit']
+      })
+      let output = '', length = 0, error
+      function cancel(message) {
+        if (error) return
+        error = new Error(message)
+        if (child.pid) {
+          // The router and its synchronous children are one process group.
+          try { process.kill(-child.pid, 'SIGKILL') } catch { /* already exited */ }
+        }
+        child.stdout.destroy()
+      }
+      const job = { cancel, done: new Promise(done => child.once('close', done)) }
+      active.add(job)
+      const timer = setTimeout(() => cancel('Studio request timed out'), timeout)
+      child.stdout.setEncoding('utf8').on('data', chunk => {
+        length += Buffer.byteLength(chunk)
+        if (length > 32 * MiB) cancel('Studio response too large')
+        else output += chunk
+      })
+      child.on('error', err => { error = err })
+      child.stdin.on('error', err => { if (err.code !== 'EPIPE') error = err })
+      child.on('close', (code, signal) => {
+        clearTimeout(timer)
+        active.delete(job)
+        pump()
+        if (error) return reject(error)
+        let result
+        try { result = JSON.parse(output) } catch { /* report below without leaking project text */ }
+        if (typeof result?.error === 'string' && result.error) return reject(new Error(result.error))
+        if (code !== 0) return reject(new Error('Studio ' + op + ' failed (' + (signal || code) + ')'))
+        if (!result || typeof result !== 'object') return reject(new Error('Invalid Studio response'))
+        resolve(result)
+      })
+      child.stdin.end(body)
+    })
   }
 
-  const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error('Timed out starting the local server'))
-      stop()
-    }, timeout)
-    closed.then(error => {
-      clearTimeout(timer)
-      reject(error)
-    })
-    const prefix = 'BLOODROID_URL='
-    function onLine(line) {
-      if (!line.startsWith(prefix)) return
-      clearTimeout(timer)
-      lines.off('line', onLine)
-      try {
-        resolve(localURL(line.slice(prefix.length)))
-      } catch (error) {
-        reject(error)
-        stop()
-      }
+  // Opening a resource directory can enqueue 100 reads in the same frame.
+  function pump() {
+    while (queue.length && active.size < 8) {
+      const { op, body, bytes, resolve, reject } = queue.shift()
+      queuedBytes -= bytes
+      invoke(op, body, op === 'execute' ? 1200000 : 120000).then(resolve, reject)
     }
-    lines.on('line', onLine)
-  })
-  return { ready, closed, stop }
+  }
+
+  async function request(op, args = {}) {
+    if (stopping) throw new Error('Studio is closing')
+    if (!operations.has(op) || !args || Object.getPrototypeOf(args) !== Object.prototype) {
+      throw new Error('Invalid Studio request')
+    }
+    const body = JSON.stringify(args)
+    const bytes = Buffer.byteLength(body)
+    if (bytes > 8 * MiB || queue.length >= 256 || queuedBytes + bytes > 32 * MiB) {
+      throw new Error('Studio request limit exceeded')
+    }
+    return new Promise((resolve, reject) => {
+      queuedBytes += bytes
+      queue.push({ op, body, bytes, resolve, reject })
+      pump()
+    })
+  }
+
+  async function shutdown() {
+    for (const job of queue.splice(0)) job.reject(new Error('Studio is closing'))
+    for (const job of active) job.cancel('Studio is closing')
+    await Promise.all(Array.from(active, job => job.done))
+    try {
+      await invoke('shutdown', '{}', 5000)
+    } finally {
+      await fs.promises.rm(env.BS_SESSION, { recursive: true, force: true })
+    }
+  }
+  return { request, stop: () => stopping ??= shutdown() }
 }
 
-module.exports = { hostPath, startHost, projectPath, localURL }
+module.exports = { hostPath, projectPath, startHost }
