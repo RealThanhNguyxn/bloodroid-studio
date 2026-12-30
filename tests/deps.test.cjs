@@ -160,6 +160,37 @@ test('refuses a symlinked cache or project script', t => {
 })
 
 const hamcrest = 'implementation("org.hamcrest:hamcrest-library:1.3")'
+test('local app/libs JARs are validated, nonrecursive, sorted and isolated from Central', t => {
+  const { archive, root, call, cache, home } = fixture(t)
+  const dir = path.join(root, 'app/libs')
+  const local = () => call('deps', 'local', { dir: home, jars: ['/tmp/not-used.jar'] })
+  fs.mkdirSync(path.dirname(dir), { recursive: true })
+  assert.deepEqual(local().jars, [])
+  fs.mkdirSync(dir)
+  assert.equal(local().ok, true)
+  const a = path.join(dir, 'A space.jar')
+  const b = path.join(dir, 'b.jar')
+  const jar = archive()
+  fs.writeFileSync(b, jar)
+  fs.writeFileSync(a, jar)
+  assert.deepEqual(local().jars, [a, b])
+  const unsafe = path.join(dir, 'unsafe.jar')
+  fs.symlinkSync(b, unsafe)
+  fallback(local(), /regular/)
+  fs.unlinkSync(unsafe)
+  fs.mkdirSync(unsafe)
+  fallback(local(), /regular/)
+  fs.rmdirSync(unsafe)
+  fs.writeFileSync(unsafe, archive('resource.json'))
+  fallback(local(), /JAR contents/)
+  fs.renameSync(unsafe, path.join(dir, 'unsafe:name.jar'))
+  fallback(local(), /regular/)
+  fs.renameSync(dir, dir + '.saved')
+  fs.symlinkSync(dir + '.saved', dir)
+  fallback(local(), /unsafe/)
+  assert.equal(fs.existsSync(cache), false)
+})
+
 test('real Maven Central compile, run and offline integrity check', { skip: process.env.BS_DEPS_NETWORK !== '1' }, t => {
   const { declare, call, env, home } = fixture(t)
   env.BS_DEPS_OFFLINE = '0'
@@ -198,7 +229,12 @@ test('trusted generated Android app builds online then offline with both depende
     env.BS_GRADLE = '/usr/bin/false'
     const created = call('builder', 'create', { root, name: 'Example', package: 'com.example.app', language: 'java' })
     assert.equal(created.ok, true, JSON.stringify(created))
-    fs.appendFileSync(script, `\ndependencies { ${hamcrest} }\n`)
+    const generated = fs.readFileSync(script, 'utf8')
+    fs.writeFileSync(script, generated + `\ndependencies { ${hamcrest} }\n`)
+    const untrusted = call('builder', 'build', { trust: false })
+    assert.equal(untrusted.ok, false)
+    assert.match(untrusted.log, /trust/i)
+    assert.equal(fs.existsSync(path.join(env.BS_DATA, 'maven-v1')), false)
     const src = path.join(root, 'app/src/main/java/com/example/app/Check.java')
     fs.writeFileSync(src, `package com.example.app;
       public class Check { org.hamcrest.Matcher<String> match = org.hamcrest.Matchers.containsString("yes"); }`)
@@ -207,10 +243,24 @@ test('trusted generated Android app builds online then offline with both depende
       fs.appendFileSync(src, '\n// force rebuild\n')
       const result = call('builder', 'build', { trust: true })
       assert.equal(result.ok, true, result.log)
-      assert.match(result.log, offline === '0' ? /Downloaded/ : /Cache hit/)
+      assert.match(result.log, /Direct Android build/)
+      env.BS_DEPS_OFFLINE = '1'
+      const hit = call()
+      assert.equal(hit.ok, true, hit.log)
+      assert.match(hit.log, /Cache hit/)
       const dex = execFileSync('unzip', ['-p', result.apk, 'classes.dex'], { maxBuffer: 64 << 20 })
       // Use classes the app never references to verify actual inclusion.
       assert.ok(dex.includes('Lorg/hamcrest/collection/IsMapContaining;'))
       assert.ok(dex.includes('Lorg/hamcrest/MatcherAssert;'))
     }
+    // Change only the declaration. Core lacks Matchers, so a successful
+    // compile here would mean the previous classpath or APK was reused.
+    fs.writeFileSync(script, generated + '\ndependencies { implementation("org.hamcrest:hamcrest-core:1.3") }\n')
+    const broken = call('builder', 'build', { trust: true })
+    assert.equal(broken.ok, false)
+    assert.match(broken.log, /Matchers/)
+    fs.writeFileSync(script, generated + '\ndependencies { implementation("org.hamcrest:hamcrest-core:1.+") }\n')
+    const unsupported = call('builder', 'build', { trust: true })
+    assert.equal(unsupported.ok, false)
+    assert.match(unsupported.log, /Gradle/)
   })
