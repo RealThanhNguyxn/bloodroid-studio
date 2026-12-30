@@ -1,6 +1,9 @@
 // One process per router request. Lexing, XML checks and editor coordinate
 // conversion share one UTF-8 input without a native subprocess per file.
 mod json;
+mod sys;
+mod files;
+mod project_search;
 mod coordinates;
 mod lexer;
 mod xml_check;
@@ -96,6 +99,9 @@ fn analyze(path: &str, text: &str) -> &str {
 
 fn dispatch(op: &str, request: &str) -> &str {
     if str_eq(op, "analyze") { return analyze(json.get(request, "path"), json.get(request, "text")); }
+    let root = sys.env("BS_PROJECT");
+    if str_len(root) == 0 { return json.error("Open a project first"); }
+    if str_eq(op, "search") { return project_search.search(root, request); }
     json.error("Unknown analysis operation")
 }
 

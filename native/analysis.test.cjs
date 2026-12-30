@@ -42,3 +42,50 @@ test('Android XML validation keeps partial symbols and reports UTF-16 columns', 
   }
   assert.deepEqual(analyze('<View text="é &amp; 🌻"><!-- > --><![CDATA[<]]></View>').diagnostics, [])
 })
+
+const fs = require('node:fs')
+const { join } = require('node:path')
+const { tmpdir } = require('node:os')
+
+function workspace(t) {
+  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'analysis-')))
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  const root = join(base, 'project')
+  const session = join(base, 'session')
+  fs.mkdirSync(session)
+  const write = (path, data) => {
+    const file = join(root, path)
+    fs.mkdirSync(require('node:path').dirname(file), { recursive: true })
+    fs.writeFileSync(file, data)
+    return file
+  }
+  const run = (op, req = {}) => call(op, req, { BS_PROJECT: root, BS_SESSION: session, BS_KEY: 'exam' })
+  return { root, session, write, run }
+}
+
+test('search honors unsaved text and file boundaries', t => {
+  const { write, run } = workspace(t)
+  write('A.java', 'disk only')
+  write('B.kt', 'BaBa')
+  write('C.xml', Buffer.from([0xff]))
+  write('build/D.kt', 'BaBa')
+  const edits = { 'A.java': '🟢 bAbA\nbody', '../outside.txt': 'BaBa' }
+  const result = run('search', { query: 'BABA', edits })
+  assert.equal(result.skipped, 1)
+  assert.deepEqual(result.hits, [
+    { path: 'A.java', line: 1, column: 4, length: 4, text: '🟢 bAbA' },
+    { path: 'B.kt', line: 1, column: 1, length: 4, text: 'BaBa' }
+  ])
+  assert.equal(run('search', { query: 'yB', edits }).hits.length, 0)
+  assert.equal(run('search', { query: 'BaBa', edits: { 'B.kt': '' } }).hits.length, 0)
+  assert.equal(run('search', { query: '🟢', edits }).hits[0].length, 2)
+})
+
+test('search caps hits and previews without splitting emoji', t => {
+  const { write, run } = workspace(t)
+  write('A.kt', '  ' + '🌻'.repeat(1000))
+  const { hits } = run('search', { query: '🌻' })
+  assert.equal(hits.length, 200)
+  assert.equal(hits[199].column, 401)
+  assert.equal(hits[0].text, '🌻'.repeat(200))
+})
