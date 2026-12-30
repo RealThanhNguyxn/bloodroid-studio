@@ -45,7 +45,13 @@ def _tool(name):
         if not executable:
             raise RuntimeError("ADB unavailable")
         return executable
-    folder = "platform-tools" if name == "adb" else "emulator"
+    if name == "adb":
+        import tool_setup
+        path = tool_setup.adb_path()
+        if not path:
+            raise RuntimeError(tool_setup.adb_problem())
+        return path
+    folder = "emulator"
     for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
         root = os.environ.get(variable)
         if root:

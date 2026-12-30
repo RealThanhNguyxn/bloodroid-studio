@@ -19,10 +19,16 @@ function localURL(value) {
   return new URL(value)
 }
 
+function hostPath(inherited, platform = process.platform) {
+  const defaults = platform === 'darwin'
+    ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
+    : ['/usr/lib/android-sdk/build-tools/debian', '/usr/lib/android-sdk/platform-tools', '/usr/sbin', '/usr/bin']
+  const paths = (inherited || '').split(path.delimiter).filter(p => path.isAbsolute(p))
+  return [...new Set([...paths, ...defaults])].join(path.delimiter)
+}
+
 function startHost(root, project, timeout = 20000) {
-  // Graphical sessions can omit sbin and the distribution's Android tools.
-  const PATH = [process.env.PATH, '/usr/lib/android-sdk/build-tools/debian',
-    '/usr/lib/android-sdk/platform-tools', '/usr/sbin', '/usr/bin'].filter(Boolean).join(path.delimiter)
+  const PATH = hostPath(process.env.PATH)
   const args = ['server.py', '--port', '0']
   if (project) args.push('--project', project)
   const child = spawn('python3', args, {
@@ -72,4 +78,4 @@ function startHost(root, project, timeout = 20000) {
   return { ready, closed, stop }
 }
 
-module.exports = { startHost, projectPath, localURL }
+module.exports = { hostPath, startHost, projectPath, localURL }

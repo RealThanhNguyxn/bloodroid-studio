@@ -102,3 +102,12 @@ time.sleep(20)
   await host.ready
   assert.match((await host.stop()).message, /SIGKILL/)
 })
+
+test('Finder defaults include Homebrew and keep existing absolute PATH entries', () => {
+  const { hostPath } = require('../electron/host.cjs')
+  const paths = hostPath('/Users/test/SDK tools::.:/usr/bin', 'darwin').split(':')
+  assert.equal(paths[0], '/Users/test/SDK tools')
+  assert.ok(paths.includes('/opt/homebrew/bin') && paths.includes('/usr/local/bin'))
+  assert.equal(paths.filter(p => p==='/usr/bin').length, 1)
+  assert.ok(paths.every(p => path.isAbsolute(p)))
+})

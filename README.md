@@ -43,6 +43,8 @@ Pass a project to `npm start -- /absolute/path/to/project` to skip the welcome s
 
 ## Build, run and debug
 
+For a USB phone, open **Devices → Refresh devices**. If ADB is missing, select **Install Platform Tools** and review Google’s terms. A phone connection works independently of the Android build setup. See [USB setup and troubleshooting](docs/devices.md#connect-a-phone-over-usb).
+
 1. **Build** or Ctrl+B saves files and builds a signed debug APK at `app/build/outputs/apk/debug/app-debug.apk`. A project wrapper takes precedence. Studio uses managed Gradle for projects with Gradle settings when setup is complete. Otherwise the [direct builder](docs/android-build.md) handles simple Java or Kotlin projects against the installed Android platform. The Ubuntu package provides API 23.
 2. **Devices → Start virtual device** offers [image setup](guest/IMAGE.md) if needed. Start it after setup and wait for **Android 9 · Studio** in the toolbar. Software emulation can take several minutes to boot and install the first APK. You can also authorize a USB device or start an existing Android Virtual Device and refresh. **Run** or F5 builds, installs with replacement and launches the activity. Choose **View screen** for periodic screenshots, taps, Back, Home and Wake. **Logcat** reads logs for the running app. **Stop** stops that app. **Stop virtual device** discards the entire guest session.
 3. **Debug** builds, deploys and attaches JDB through ADB port forwarding. Place the cursor on a Java statement and choose **Breakpoint here**, then trigger the code on the device. Use **where**, **locals**, **next**, **step** and **cont**. Use **exit** to detach. Studio tracks forwards it created and leaves preexisting forwards alone. See [device setup](docs/devices.md).

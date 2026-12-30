@@ -486,7 +486,7 @@ async function refreshDevices() {
   const starting = inventory.virtual?.state==='starting'
   inventory = next
   const state = next.virtual?.state
-  if (state==='starting' || (state==='ready' && tool==='Devices')) {
+  if (state==='starting' || (tool==='Devices' && (state==='ready' || next.devices.some(d=>d.state==='unauthorized' || d.state==='offline')))) {
     bootTimer = setTimeout(refreshDevices,3500)
   }
   if (starting && state==='ready') status('Virtual device ready')
@@ -518,7 +518,7 @@ function showTool(name) {
   const actions = node('div','','actions')
   output.append(actions)
   if (tool === 'Devices') {
-    actions.append(button('Refresh devices',refreshDevices,'primary'))
+    actions.append(button('Refresh devices',refreshDevices,inventory.adbError?'secondary':'primary'))
     const vm = inventory.virtual, state = vm?.state
     if (state==='starting' || state==='ready') {
       actions.append(button('Stop virtual device',()=>virtual('stop'),'secondary'))
@@ -529,9 +529,24 @@ function showTool(name) {
     }
     if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
     for (const name of inventory.avds) actions.append(button('Start '+name,()=>execute('emulator',name)))
-    if (!inventory.devices.length && state!=='starting') output.append(hint('Set up a test device with Start virtual device, connect a USB debugging device or start an existing AVD.'))
-    for (const d of inventory.devices) output.append(hint([d.model,d.serial==='@studio'?'127.0.0.1:15555':d.serial,d.state].join(' · ')))
-    for (const msg of inventory.errors) output.append(hint(msg))
+    if (inventory.adbError) {
+      actions.append(button(inventory.adbPath?'Repair Platform Tools':'Install Platform Tools',()=>setup.open('adb'),'primary'))
+      output.append(hint(inventory.adbError))
+    } else if (!inventory.devices.length && inventory.virtual?.state!=='starting') {
+      output.append(hint('No phone detected. Unlock your phone, enable USB debugging in Developer options and reconnect with a USB data cable.'))
+    }
+    const guidance = {
+      unauthorized:'Unlock the phone and allow USB debugging for this computer, then refresh.',
+      offline:'Reconnect the USB cable, toggle USB debugging and refresh.',
+      'no permissions':'Check USB access permissions and your system’s Android udev rules.'
+    }
+    for (const d of inventory.devices) {
+      const serial = d.serial==='@studio'?'127.0.0.1:15555':d.serial
+      const label = [d.model,serial,d.state==='device'?'Connected':d.state].filter(Boolean).join(' · ')
+      output.append(hint([label,guidance[d.state]].filter(Boolean).join(' — ')))
+    }
+    if (inventory.adbPath) output.append(node('div','ADB · '+inventory.adbPath,'adb-path'))
+    for (const msg of inventory.errors) if (msg!==inventory.adbError) output.append(hint(msg))
   }
   if (tool === 'Logcat') actions.append(button('Read latest logs',()=>execute('logcat'),'primary'))
   if (tool === 'Debug') {

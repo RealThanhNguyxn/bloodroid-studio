@@ -3,7 +3,7 @@ const components = {
   kotlin: ['K', 'Kotlin & XML', 'Compiler and runtime', 'Download about 82 MB from Maven Central and Google Maven. Studio verifies the files and installs them for your account. Build the project again when setup finishes.'],
   gradle: ['G', 'Gradle & Android SDK', 'Gradle 8.9 · API 35', 'Fetch both agreements from Google for review. If you accept, Studio will download about 500 MB plus roughly 200 MB of plugin dependencies from Google, Gradle, GitHub and Maven Central, then run the setup build. Studio will prefer Gradle for compatible projects.'],
   guest: ['9', 'Virtual device', 'Android 9 · x86_64', 'Download the 966 MB Android-x86 9.0-r2 image from SourceForge. Allow 4 GiB of free disk space and 4 GiB of RAM. Start it from Devices after setup. Use this older Android version only for isolated tests. All device changes are discarded on stop.'],
-  adb: ['›_', 'Android Debug Bridge', 'USB debugging & deployment']
+  adb: ['›_', 'Android Platform Tools', 'USB debugging · ADB', 'Review Google’s terms to download Platform Tools 37.0.3 (about 10–17 MB). Studio verifies the archive and tests ADB before installing it for your account. No JDK or Gradle required.']
 }
 
 export function createSetup({$,api,node,button,onChange}) {
@@ -36,7 +36,7 @@ export function createSetup({$,api,node,button,onChange}) {
     const details = node('details')
     details.append(node('summary','Installation details'),node('pre',[state.details,state.guestDetails].join('\n')))
     list.replaceChildren(...keys.map(k=>row(k,false)),details)
-    if (!state.java || !state.adb || (state.guest && !state.runnerAvailable)) {
+    if (!state.java || (state.guest && !state.runnerAvailable)) {
       list.append(node('p','Missing system tools? Repair the Bloodroid Studio package in Ubuntu to restore its dependencies.'))
     }
   }
@@ -79,7 +79,8 @@ export function createSetup({$,api,node,button,onChange}) {
     review.hidden = false
     error()
     const actions = node('div','','actions')
-    const next = button(key==='gradle'?'Fetch agreements':'Download & install',proceed,'primary')
+    const reviewTerms = key==='gradle' || key==='adb'
+    const next = button(key==='adb'?'Fetch terms':reviewTerms?'Fetch agreements':'Download & install',proceed,'primary')
     actions.append(button('Back',back,'secondary'),next)
     review.replaceChildren(node('h3',name),node('p',description),actions)
     const request = {component:key,network:true}
@@ -87,19 +88,21 @@ export function createSetup({$,api,node,button,onChange}) {
       next.disabled = true
       error()
       try {
-        if (key==='gradle' && !request.review) {
-          const terms = await api('license',{network:true})
+        if (reviewTerms && !request.review) {
+          const terms = await api('license',{network:true,component:key})
           if (version!==id) return
           request.review = terms.review
           const text = node('pre',terms.text,'agreements')
           text.tabIndex = 0
           actions.before(text)
-          for (const [field,name] of [['acceptDownload','Android command-line tools download'],['acceptSDK','Android SDK packages']]) {
+          const checks = key==='adb' ? [['acceptDownload','Android Platform Tools']] :
+            [['acceptDownload','Android command-line tools download'],['acceptSDK','Android SDK packages']]
+          for (const [field,name] of checks) {
             const label = node('label'), input = node('input')
             input.type = 'checkbox'
             input.onchange = () => {
               request[field] = input.checked
-              next.disabled = !(request.acceptSDK && request.acceptDownload)
+              next.disabled = !checks.every(([field])=>request[field])
             }
             label.append(input,'I have read and accept the '+name+' agreement.')
             actions.before(label)
@@ -131,7 +134,7 @@ export function createSetup({$,api,node,button,onChange}) {
       showJob(progress)
       draw()
       if (job.active) poll()
-      else if (key && !state[key] && !(key==='kotlin' && state.gradle)) confirm(key)
+      else if (key && (key==='adb' || !state[key]) && !(key==='kotlin' && state.gradle)) confirm(key)
     } catch (e) { error(e.message) }
   }
   $('abort').onclick = async () => {

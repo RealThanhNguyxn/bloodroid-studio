@@ -221,11 +221,13 @@ class Project:
 
 
 def inventory():
-    result = dict(devices=[], avds=[], errors=[])
+    result = dict(devices=[], avds=[], errors=[], adbPath=tool_setup.adb_path())
     for key in ("devices", "avds"):
         try:
             result[key] = getattr(devices, key)()
         except (OSError, RuntimeError) as error:
+            if key == "devices":
+                result["adbError"] = str(error)
             result["errors"].append(str(error))
     return result
 

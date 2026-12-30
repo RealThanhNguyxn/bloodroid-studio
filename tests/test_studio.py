@@ -63,6 +63,60 @@ class StudioTest(unittest.TestCase):
                 urlopen(Request(self.host.origin+"/api/info",b"{}",headers))
             self.assertEqual(exc.exception.code,403)
 
+    @unittest.skipUnless(sync_playwright, "Optional Playwright GUI suite")
+    def test_phone_setup_and_refresh(self):
+        adb = self.project.parent / "platform-tools/adb"
+        idle = dict(component="adb", active=False, ok=True, log="Fixture installed")
+
+        def install(component, argv, cwd):
+            self.assertEqual(component, "adb")
+            self.assertIn("--agreements-accepted", argv)
+            adb.parent.mkdir()
+            state("phone unauthorized")
+            return idle
+
+        def state(value):
+            adb.write_text("#!/bin/sh\necho 'List of devices attached'\necho '" + value + "'\n")
+            adb.chmod(0o755)
+
+        with patch("tool_setup._adb_candidates", return_value=[adb]), \
+                patch("tool_setup.platform_terms", return_value="Sample agreement") as terms, \
+                patch.object(self.host.tools.download, "start", side_effect=install) as start, \
+                patch.object(self.host.tools.download, "snapshot", return_value=idle), \
+                patch("studio_tools.managed", return_value=self.project.parent / "tools"), \
+                sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width":1360, "height":880})
+            page.set_default_timeout(8000)
+            page.goto(self.host.origin+"/?token="+self.host.token)
+            page.wait_for_selector(".bp-screen")
+            page.click("#showDevices")
+            page.wait_for_selector("#output button:text-is('Install Platform Tools')")
+            if os.getenv("STUDIO_USB_SCREEN"):
+                page.screenshot(path=os.environ["STUDIO_USB_SCREEN"])
+            page.click("#output button:text-is('Install Platform Tools')")
+            terms.assert_not_called()
+            page.click("#review .primary")
+            page.wait_for_selector(".agreements")
+            self.assertTrue(page.is_disabled("#review .primary"))
+            page.check("#review input")
+            start.assert_not_called()
+            page.click("#review .primary")
+            page.wait_for_selector("#output :text('allow USB debugging')")
+            start.assert_called_once()
+            self.assertEqual(page.input_value("#device"), "")
+            page.click("#closeSetup")
+            state("phone offline")
+            page.click("#output button:text-is('Refresh devices')")
+            page.wait_for_selector("#output :text('toggle USB debugging')")
+            state("phone device model:Test")
+            page.wait_for_selector("#device option[value=phone]", state="attached")
+            self.assertEqual(page.input_value("#device"), "phone")
+            state("")
+            page.click("#output button:text-is('Refresh devices')")
+            page.wait_for_selector("#output :text('No phone detected')")
+            browser.close()
+
     @unittest.skipUnless(sync_playwright,"Optional Playwright GUI suite")
     def test_gui(self):
         with sync_playwright() as pw:

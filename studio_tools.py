@@ -92,21 +92,27 @@ class Tools:
         if req.get("network") is not True:
             raise ValueError("Confirm the request to download the SDK terms")
         import tool_setup
-        text = tool_setup.license_text()
+        component = req.get("component", "gradle")
+        if component not in ("adb", "gradle"):
+            raise ValueError("Unknown license request")
+        text = tool_setup.platform_terms() if component == "adb" else tool_setup.license_text()
         if not text.strip():
             raise ValueError("No terms received. Please retry.")
-        self.review = secrets.token_urlsafe()
-        return dict(text=text, review=self.review)
+        token = secrets.token_urlsafe()
+        with self.lock:
+            self.review = (component, token)
+        return dict(text=text, review=token)
 
     def install(self, req):
         component = req["component"]
-        if component not in ("kotlin", "gradle", "guest") or req.get("network") is not True:
+        if component not in ("adb", "kotlin", "gradle", "guest") or req.get("network") is not True:
             raise ValueError("Confirm the optional download")
         with self.lock:
-            if component == "gradle":
-                if (not self.review or req.get("review") != self.review
-                        or req.get("acceptDownload") is not True or req.get("acceptSDK") is not True):
-                    raise ValueError("Review and accept both Android SDK agreements")
+            if component in ("adb", "gradle"):
+                if (self.review != (component, req.get("review"))
+                        or req.get("acceptDownload") is not True
+                        or (component == "gradle" and req.get("acceptSDK") is not True)):
+                    raise ValueError("Review and accept the Android SDK terms")
                 self.review = None
             root = managed()
             root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -118,7 +124,7 @@ class Tools:
                 args = [BIN / "provision", "--install"]
             else:
                 args = [sys.executable, "-u", Path(__file__).resolve(), component]
-                if component == "gradle":
+                if component in ("adb", "gradle"):
                     args.append("--agreements-accepted")
             return self.download.start(component, args, root)
 
@@ -175,11 +181,11 @@ if __name__ == "__main__":
     import tool_setup
     try:
         component = sys.argv[1]
-        if component not in ("gradle", "kotlin"):
+        if component not in ("adb", "gradle", "kotlin"):
             raise ValueError("Unknown component")
         accepted = sys.argv[2:] == ["--agreements-accepted"]
-        if component == "gradle" and not accepted:
-            raise ValueError("Review both SDK agreements in Studio first")
+        if component in ("adb", "gradle") and not accepted:
+            raise ValueError("Review the SDK terms in Studio first")
         outcome = tool_setup.install(component, accept_license=accepted)
         print(outcome["log"])
         sys.exit(0 if outcome["ok"] else 1)
