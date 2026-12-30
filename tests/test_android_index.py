@@ -4,7 +4,6 @@ import unittest
 from unittest.mock import patch
 
 import android_index
-
 from android_index import analyze_project
 
 
@@ -149,3 +148,30 @@ val oops = R.string.missing''')
         self.assertEqual([(d["line"], d["column"]) for d in result["diagnostics"]][:1], [(2, 7)])
         self.assertTrue(all("Invalid XML" in d["message"] for d in result["diagnostics"]))
         self.assertEqual(len(result["diagnostics"]), 2)
+
+    def test_custom_view_attributes_and_literal_text(self):
+        self.write("res/values/attrs.xml", """<resources>
+    <declare-styleable name="Widget">
+        <attr name="android:text"/>
+        <attr name="mode" format="enum"><enum name="wide" value="1"/></attr>
+    </declare-styleable>
+    <string name="literal">"@string/literal_text"</string>
+</resources>""")
+        self.write("res/layout/widget.xml", '<Widget mode="?attr/mode"/>')
+        self.write("Widget.java", """int[] attrs = R.styleable.Widget;
+int text = R.styleable.Widget_android_text, mode = R.styleable.Widget_mode;""")
+        result = analyze_project(self.root)
+        self.assertEqual(result["diagnostics"], [])
+        self.assertEqual({s["name"] for s in result["symbols"]}, {
+            "@layout/widget", "@styleable/Widget", "@styleable/Widget_android_text",
+            "@styleable/Widget_mode", "@attr/mode", "@string/literal"})
+
+    def test_many_keys_across_scan_batches(self):
+        for i in range(1025):
+            self.write(f"res/drawable/icon_{i}.png", "")
+        self.write("App.java", "import static com.example.R.drawable.*;\n" +
+                   "".join(f"int d{i} = R.drawable.icon_{i};\n" for i in range(1026)))
+        result = analyze_project(self.root)
+        self.assertEqual(len(result["symbols"]), 1025)
+        self.assertEqual([e["message"] for e in result["diagnostics"]],
+                         ["Unresolved resource @drawable/icon_1025"])

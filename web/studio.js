@@ -114,14 +114,13 @@ async function openFile(path, line, column, length) {
   $('empty').hidden = true
   $('editor').hidden = false
   if (file !== current) {
-    const pos = [file.line,file.column]
+    if (current) current.view = editor.getViewState()
     current = file
-    editor.setText(file.text,path)
+    editor.setText(file.text,path,file.view)
     if (file.info) editor.setAnalysis(file.info)
-    if (pos[0]) editor.goTo(...pos)
     analyze(file)
   }
-  if (line) editor.goTo(line,column,length)
+  if (line) editor.goTo(line,column,column+(length || 0))
   if (layouts().includes(path)) {
     layout = path
     $('layout').value = path
@@ -430,7 +429,7 @@ function showTool(name) {
   }
   if (tool === 'Logcat') actions.append(button('Read latest logs',()=>execute('logcat'),'primary'))
   if (tool === 'Debug') {
-    for (const cmd of ['suspend','threads','where','locals','step','next','cont','exit']) {
+    for (const cmd of ['suspend','resume','threads','where','locals','step','next','cont','exit']) {
       actions.append(button(cmd,()=>debug(cmd)))
     }
     actions.append(button('Breakpoint here',()=>{

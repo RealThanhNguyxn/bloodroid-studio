@@ -16,7 +16,11 @@ editor.goTo(3, 1)
 editor.focus()
 ```
 
-The example uses host-provided callbacks and data. `setText` loads a new file, normalizes line endings to LF, resets selection, history and analysis, and leaves `onChange` silent. `getText()` returns the complete buffer. Edits including undo and redo call `onChange` with that buffer. `goTo(line, column = 1)` clamps to an existing position, focuses and reveals the caret.
+The example uses host-provided callbacks and data. `setText` loads a new file, normalizes line endings to LF, resets history and analysis, and leaves `onChange` silent. `getText()` returns the complete buffer. Edits including undo and redo call `onChange` with that buffer.
+
+`goTo(line, column = 1, endColumn = column)` focuses the editor and reveals the caret. Both columns are one-based and clamped to the requested line. The optional end column is exclusive. To select a single-line search hit, use `editor.goTo(hit.line, hit.column, hit.column + hit.length)`, with length in UTF-16 code units.
+
+Save `tab.view = editor.getViewState()` before switching away. Restore with `editor.setText(tab.text, tab.filename, tab.view)` when the tab returns. The snapshot stores the selection anchor and head as UTF-16 offsets and both scroll positions in pixels. It excludes the document, history and analysis. Omitting the view starts the editor at the top of the file.
 
 Use the text from `getText()` or `onChange` for Blood analysis. The textarea contains only a moving window of lines. The host should debounce native work and discard results for stale file versions before calling `setAnalysis`.
 

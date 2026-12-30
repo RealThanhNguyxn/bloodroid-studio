@@ -50,7 +50,8 @@ if (require.main === module) {
   const folder = `${name}-linux-${process.arch}`
   const archive = path.join(dist, folder + '.tar.xz')
   stage(root, path.dirname(require('electron')), path.join(dist, folder))
-  execFileSync('tar', ['-I', 'xz -T2 -3', '-cf', archive, '-C', dist, folder])
+  const compressor = process.arch === 'x64' ? 'xz -T2 --x86 --lzma2=preset=5' : 'xz -T2 -5'
+  execFileSync('tar', ['-I', compressor, '-cf', archive, '-C', dist, folder])
   console.log(`${archive} (${(fs.statSync(archive).size / 1048576).toFixed(1)} MiB)`)
 }
 

@@ -1,6 +1,14 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu } = require('electron')
+const { existsSync } = require('node:fs')
 const path = require('node:path')
 const { projectPath, startHost } = require('./host.cjs')
+
+// A virtual Linux display can have a card but no GPU render node. Avoid
+// loading a software GL driver just to composite the editor on these hosts.
+if (process.platform === 'linux' && !app.commandLine.hasSwitch('enable-gpu') &&
+    !existsSync('/dev/dri/renderD128') && !existsSync('/dev/nvidia0')) {
+  app.disableHardwareAcceleration()
+}
 
 let host
 let quitting = false

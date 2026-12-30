@@ -122,7 +122,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
 
     let text = '', starts, tokens, issues
     let first, limit, base, end, anchor, head, current = -1
-    let appliedStart, appliedEnd, appliedDirection, filename
+    let appliedStart, appliedEnd, appliedDirection, filename, navigationFrame
     const undo = [], redo = []
     const left = () => Math.min(anchor, head)
     const right = () => Math.max(anchor, head)
@@ -277,19 +277,31 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         highlight()
     }
 
-    function setText(value, name = '') {
+    function getViewState() {
+        readSelection()
+        return {anchor, head, scrollTop:scroll.scrollTop, scrollLeft:scroll.scrollLeft}
+    }
+
+    function setText(value, name = '', view) {
+        cancelAnimationFrame(navigationFrame)
         if (find.contains(document.activeElement)) focus()
         find.hidden = menu.hidden = true
+        extending = false
         filename = name
         undo.length = redo.length = 0
         text = (value ?? '').replace(/\r\n?/g, '\n')
         input.setAttribute('aria-label', filename || 'Source editor')
         tokens = []
         issues = new Map()
-        anchor = head = scroll.scrollTop = scroll.scrollLeft = 0
+        anchor = Math.max(0, Math.min(text.length, view?.anchor ?? 0))
+        head = Math.max(0, Math.min(text.length, view?.head ?? anchor))
+        page.style.top = '0px'
         sheet.style.width = ''
         indexLines()
+        scroll.scrollTop = view?.scrollTop ?? 0
         render(true)
+        // The mounted lines determine the width of the horizontal scroll area.
+        scroll.scrollLeft = view?.scrollLeft ?? 0
         if (value !== undefined) notifyCursor()
     }
 
@@ -489,7 +501,8 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
             if (key.startsWith('arrow') || ['home','end','delete','backspace'].includes(key)) {
                 menu.hidden = true
                 if (head < base || head > end) reveal()
-                requestAnimationFrame(() => {
+                cancelAnimationFrame(navigationFrame)
+                navigationFrame = requestAnimationFrame(() => {
                     readSelection(extending)
                     reveal()
                 })
@@ -630,10 +643,11 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
 
     setText()
     return {
-        setText, getText:() => text, setAnalysis, focus,
-        goTo(line, column = 1, length = 0) {
+        setText, getText:() => text, setAnalysis, focus, getViewState,
+        goTo(line, column = 1, endColumn = column) {
+            menu.hidden = true
             focus()
-            select(offsetAt(line, column), offsetAt(line, column + length))
+            select(offsetAt(line, column), offsetAt(line, endColumn ?? column))
         }
     }
 }

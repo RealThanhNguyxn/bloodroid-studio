@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import re
+import signal
 import stat
 import subprocess
 import tempfile
@@ -34,6 +36,73 @@ def read_text(file):
     return dict(text=data.decode(), revision=revision(data))
 
 
+class Debugger:
+    """One interactive JDK debugger per workspace. Never accept arbitrary jdb scripts."""
+    def __init__(self):
+        self.proc = None
+        self.log = ""
+        self.forward = None
+        self.lock = threading.RLock()
+
+    def attach(self, port, serial, owned):
+        with self.lock:
+            self.close()
+            if owned:
+                self.forward = (serial, port)
+            self.log = f"Connecting to JDWP on localhost:{port}\n"
+            try:
+                self.proc = subprocess.Popen(
+                    ["jdb", "-attach", f"localhost:{port}"], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            except OSError:
+                self.close()
+                raise
+            threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
+
+    def read(self, proc):
+        while data := proc.stdout.read1(4096):
+            with self.lock:
+                if proc is not self.proc:
+                    return
+                self.log = (self.log + data.decode(errors="replace"))[-65536:]
+        with self.lock:
+            if proc is self.proc:
+                self.close()
+
+    def close(self):
+        with self.lock:
+            if self.proc:
+                proc, self.proc = self.proc, None
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+                proc.stdout.close()
+            if self.forward:
+                from devices import _tool, _call
+                serial, port = self.forward
+                self.forward = None
+                try:
+                    _call(_tool("adb"), "-s", serial, "forward", "--remove", f"tcp:{port}")
+                except RuntimeError as exc:
+                    self.log += f"\nCould not remove JDWP forward: {exc}"
+
+    def message(self, command):
+        with self.lock:
+            if command == "exit":
+                self.close()
+            elif command:
+                if not self.proc:
+                    raise ValueError("Start a debug session first")
+                if not re.fullmatch(r"(suspend|resume|threads|where|locals|step|next|cont|stop at [\w$.]+:[1-9][0-9]*)", command):
+                    raise ValueError("Unknown debug command")
+                self.proc.stdin.write((command + "\n").encode())
+                self.proc.stdin.flush()
+            return dict(active=self.proc is not None, log=self.log or "Debugger disconnected")
+
+
 class Project:
     def __init__(self, root):
         self.root = Path(root).expanduser().resolve(strict=True)
@@ -42,6 +111,7 @@ class Project:
         self.key = secrets.token_hex(12)
         self.lock = threading.Lock()
         self.busy = threading.Lock()
+        self.debugger = Debugger()
         self.artifact = {}
         self.refresh()
 
@@ -130,7 +200,13 @@ class Project:
                 else:
                     if not self.artifact:
                         raise ValueError("Build or run the app first")
+                    if stage in ("debug", "run", "stop"):
+                        self.debugger.close()
                     result = device_action(stage, request["serial"], **self.artifact)
+                    if stage == "debug" and result["ok"]:
+                        port = int(re.findall(r"jdb -attach localhost:(\d+)", result["log"])[-1])
+                        owned = f"forward --remove tcp:{port}" in result["log"]
+                        self.debugger.attach(port, request["serial"], owned)
                 logs.append(result["log"])
                 if not result["ok"]:
                     break
@@ -176,7 +252,9 @@ class Studio(ThreadingHTTPServer):
                 if op == "create":
                     from android_build import create_project
                     create_project(root, req["name"], req["package"])
-                self.project = Project(root)
+                next_project = Project(root)
+                project.debugger.close()
+                self.project = next_project
                 return self.project.info()
         if op == "refresh":
             return project.refresh()
@@ -193,6 +271,8 @@ class Studio(ThreadingHTTPServer):
             return analyze_project(project.root)
         if op == "search":
             return project.find(req["query"], req["edits"])
+        if op == "debug":
+            return project.debugger.message(req["command"])
         if op == "execute":
             return project.execute(req)
         raise ValueError("Unknown operation")
@@ -247,4 +327,10 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with Studio(args.project, args.port) as studio:
         print(f"BLOODROID_URL={studio.origin}/?token={studio.token}", flush=True)
-        studio.serve_forever()
+        def stop(*_):
+            raise SystemExit
+        signal.signal(signal.SIGTERM, stop)
+        try:
+            studio.serve_forever()
+        finally:
+            studio.project.debugger.close()

@@ -92,6 +92,41 @@ class EditorTest(unittest.TestCase):
         self.assertEqual(self.js('scroller.scrollLeft'), 0)
 
 
+    def test_search_selection(self):
+        self.js(r"""() => {
+            editor.setText('a\n'.repeat(1000) + '😀 target!\nnext', 'Main.kt')
+            editor.goTo(1001, 4, 10)
+        }""")
+        selected = 'field.value.slice(field.selectionStart, field.selectionEnd)'
+        self.assertEqual(self.js(selected), 'target')
+        self.assertEqual(self.js('cursor'), [1001, 10])
+        self.js('editor.goTo(1001, 4, 999)')
+        self.assertEqual(self.js(selected), 'target!')
+        self.js('editor.goTo(1001, 4)')
+        self.assertEqual(self.js(selected), '')
+        self.assertFalse(self.js('changes'))
+
+    def test_tab_view_state(self):
+        self.js(r"""() => {
+            window.source = 'a\n'.repeat(1000) + 'b'.repeat(200) + 'match\n' + 'c\n'.repeat(800)
+            editor.setText(source, 'Main.java')
+            editor.goTo(1001, 206, 201)
+            window.view = editor.getViewState()
+            editor.setText('other file', 'main.xml')
+            editor.setText(source, 'Main.java', view)
+        }""")
+        self.assertGreater(self.js('view.scrollLeft'), 0)
+        self.assertGreater(self.js('view.scrollTop'), 0)
+        self.assertEqual(self.js('editor.getViewState()'), self.js('view'))
+        self.assertEqual(self.js('field.selectionDirection'), 'backward')
+        self.assertEqual(self.js('cursor'), [1001, 201])
+        self.assertFalse(self.js('changes'))
+        self.press('x')
+        self.assertEqual(self.js("editor.getText().split('\\n')[1000]"), 'b' * 200 + 'x')
+        self.js("editor.setText('abc', 'Main.java', view)")
+        self.assertEqual(self.js('cursor'), [1, 4])
+        self.assertEqual(self.js('[scroller.scrollTop, scroller.scrollLeft]'), [0, 0])
+
     def test_indent_history(self):
         self.js("editor.setText('    if (ok) {}', 'Activity.java'); editor.goTo(1,14)")
         self.press('Enter')
