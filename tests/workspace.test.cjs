@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const {tmpdir} = require('node:os')
 const {join, resolve} = require('node:path')
 
-const binary = resolve(__dirname, '../build/workspace')
+const binary = resolve(process.env.BS_APP || resolve(__dirname, '..'), 'build/workspace')
 const digest = data => createHash('sha256').update(data).digest('hex')
 const limit = 512 * 1024
 

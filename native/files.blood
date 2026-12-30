@@ -8,6 +8,7 @@ bridge "C" Files {
     fn fstatat(parent: i32, name: *const u8, buf: *mut u8, flags: i32) -> i32;
     fn fstat(fd: i32, buf: *mut u8) -> i32;
     fn dup(fd: i32) -> i32;
+    fn memcmp(a: *const u8, b: *const u8, length: i64) -> i32;
 }
 
 // Invalid reads carry a NUL-prefixed reason. Empty text is a valid file.
@@ -209,14 +210,12 @@ pub fn stamp(root: &str, path: &str) -> &str {
 }
 
 fn before(a: &str, b: &str) -> bool {
-    let left = a.as_bytes();
-    let right = b.as_bytes();
-    let mut i: usize = 0;
-    while i < left.len() && i < right.len() {
-        if left[i] != right[i] { return left[i] < right[i]; }
-        i += 1;
-    }
-    left.len() < right.len()
+    // Avoid allocating two slice descriptors on every comparison.
+    let left = str_len(a);
+    let right = str_len(b);
+    let n = if left < right { left } else { right };
+    let order = @unsafe { Files.memcmp(a as *const u8,b as *const u8,n) };
+    order < 0 || (order == 0 && left < right)
 }
 
 // Heapsort avoids quadratic work and deep recursion for sorted checkouts.
