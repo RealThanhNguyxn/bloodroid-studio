@@ -58,3 +58,7 @@ python perf/workspace.py
 ```
 
 Set `STUDIO_APK=1` for the GUI build check with the SDK installed. The desktop smoke test requires a graphical session or Xvfb. See [native benchmarks](perf/README.md) and [verification notes](docs/verification.md) for measurements, test coverage and gaps.
+
+## Merge order
+
+1. [PR #1 — Bloodroid Studio desktop IDE](https://github.com/mohakchakraborty2004/bloodroid-studio/pull/1) targets `main` directly. No prerequisite PRs are needed for the IDE.
