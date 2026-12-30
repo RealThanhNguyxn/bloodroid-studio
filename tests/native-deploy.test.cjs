@@ -1,0 +1,121 @@
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const {execFileSync} = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+const {session} = require('./session.cjs')
+
+function installPhone({write, env}) {
+  const trace = path.join(env.BS_DATA, 'calls')
+  const script = write('platform-tools/adb', '#!' + process.execPath + `
+    const fs = require('node:fs')
+    const args = process.argv.slice(2)
+    fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify(args) + '\\n')
+    if (args[0] === 'version') console.log('Android Debug Bridge version 1.0.41')
+    else if (args[0] === 'devices') console.log('List of devices attached\\nA device model:Test\\nB device model:Test')
+    else if (args[0] !== '-s' || args[1] !== 'B') process.exit(2)
+    else if (args[2] === 'install') console.log('Success')
+    else if (args[2] === 'logcat') console.log('QA log')
+    else if (args[2] === 'exec-out') process.stdout.write(Buffer.from('89504e470d0a1a0a','hex'))
+    else if (args[3] === 'pidof') console.log('313')
+    else if (args[4] === 'start') console.log('Status: ok')
+    else if (args[4] !== 'force-stop' && args[3] !== 'input') process.exit(3)
+  `, env.BS_DATA)
+  fs.chmodSync(script, 0o700)
+  return {script, actions:() => fs.readFileSync(trace,'utf8').trim().split('\n').map(JSON.parse)
+    .filter(args => args[0] === '-s')}
+}
+
+test('managed ADB discovery after launch and constrained screen actions', t => {
+  const s = session(t, true)
+  const {script, actions} = installPhone(s)
+  const inventory = s.call('devices')
+  assert.equal(inventory.adbPath, script)
+  assert.deepEqual(inventory.devices.map(d => d.serial), ['A','B'])
+  const screen = (action, fields) => s.call('screen', {serial:'B', action, ...fields})
+  assert.equal(screen('capture').image, 'iVBORw0KGgo=')
+  screen('tap', {x:41,y:81})
+  for (const x of [-1,50000,true,'9; exit',1.2]) s.denied('screen', {serial:'B', action:'tap', x, y:2})
+  s.denied('screen', {serial:'B', action:'shell'})
+  s.denied('screen', {serial:'@studio', action:'capture'})
+  assert.deepEqual(actions(), [
+    ['-s','B','exec-out','screencap','-p'],
+    ['-s','B','shell','input','tap','41','81'],
+  ])
+})
+
+test('wrapper failure is bounded and cannot activate a stale artifact', t => {
+  const {call, write, create, project, env} = session(t)
+  create()
+  const execute = () => call('execute', {action:'build', trust:true})
+  write('app/build/outputs/apk/debug/app-debug.apk', 'old apk')
+  write('gradlew', 'printf "%s\\n" "$PWD $@" >&2\nexit 12\n')
+  const result = execute()
+  assert.equal(result.ok, false)
+  assert.equal(result.apk, '')
+  assert.ok(result.log.includes(project), result.log)
+  assert.match(result.log, /12/)
+  assert.ok(!fs.existsSync(path.join(env.BS_SESSION, 'artifact.json')))
+  write('gradlew', 'head -c 200000 /dev/zero | tr "\\000" x\necho END\nexit 1\n')
+  const log = execute().log
+  assert.ok(log.length <= 65536)
+  assert.ok(log.endsWith('END\n'), 'Truncated log must retain the last line')
+})
+
+test('real Java APK, scoped deploy, PID-filtered logs and failed rebuild', {
+  skip: process.env.BS_APK !== '1' && 'Set BS_APK=1 with local Android tools and JDK installed',
+}, t => {
+  const s = session(t)
+  const {env, create, call, write, denied} = s
+  const {script, actions} = installPhone(s)
+  create({name:`@Bob's <test> & "friends" 日本`})
+  assert.equal(call('devices').adbPath, script)
+  const execute = action => call('execute', {action, serial:'B', trust:true,
+    package:'other.package', activity:'Other', apk:'/other.apk'})
+  const built = execute('build')
+  assert.equal(built.ok, true, built.log)
+  assert.equal(built.package, 'com.example.orbit')
+  assert.equal(built.activity, 'com.example.orbit.MainActivity')
+  assert.ok(path.isAbsolute(built.apk))
+  const original = fs.readFileSync(built.apk)
+  const check = (tool, args) => execFileSync(tool, [...args, built.apk], {env, encoding:'utf8'})
+  check('apksigner', ['verify'])
+  check('zipalign', ['-c','4'])
+  const info = check('aapt', ['dump','badging'])
+  assert.match(info, /application-debuggable/)
+  assert.match(info, /targetSdkVersion:'35'/)
+  assert.ok(info.includes("@Bob's <test> &"))
+  const run = execute('run')
+  assert.equal(run.ok, true, run.log)
+  assert.match(run.log, /APK cache hit/)
+  assert.equal(run.apk, built.apk)
+  assert.match(execute('logcat').log, /QA log/)
+  assert.equal(execute('stop').ok, true)
+  const calls = actions()
+  assert.ok(calls.every(argv => argv[1] === 'B'))
+  assert.deepEqual(calls[0], ['-s','B','install','-r',built.apk])
+  assert.ok(calls[1].at(-1).startsWith('com.example.orbit/'))
+  assert.ok(calls.some(argv => argv.includes('--pid=313')))
+  assert.equal(calls.at(-1).at(-1), 'com.example.orbit')
+  write('app/src/main/java/com/example/orbit/MainActivity.java','bad java')
+  const failure = execute('run')
+  assert.equal(failure.ok, false)
+  assert.equal(failure.apk, '')
+  assert.match(failure.log, /MainActivity.java/)
+  assert.deepEqual(fs.readFileSync(built.apk), original)
+  denied('execute', {action:'stop', serial:'B'})
+  assert.deepEqual(actions(), calls)
+})
+
+test('a malformed manifest stops the build and has a source location in the editor', t => {
+  const {create, call, write} = session(t)
+  create()
+  const path = 'app/src/main/AndroidManifest.xml'
+  const text = '<malformed'
+  write(path, text)
+  const result = call('execute', {action:'build', trust:true})
+  assert.equal(result.ok, false)
+  assert.equal(result.apk, '')
+  assert.match(result.log, /AndroidManifest.xml/)
+  assert.equal(call('analyze', {path, text}).diagnostics[0].line, 1)
+})
