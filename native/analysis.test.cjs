@@ -146,3 +146,22 @@ test('XML numeric characters and duplicate attribute scopes', () => {
   assert.deepEqual(analyze('<x' + attrs + '/>').diagnostics, [])
   assert.equal(analyze('<x' + attrs + ' a0="v"/>').diagnostics[0].message, 'Duplicate attribute')
 })
+
+test('index keeps stamps aligned across ignored files, binary resources and replacements', t => {
+  const { write, run } = workspace(t)
+  write('A.txt', 'ignored')
+  write('B.java', 'int title = R.string.title;')
+  write('res/drawable/icon.png', Buffer.from([0xff]))
+  write('res/raw/data.xml', 'opaque')
+  const path = 'res/values/labels.xml'
+  const original = write(path, '<resources><string name="title"/></resources>')
+  const before = run('index')
+  assert.deepEqual(before.diagnostics, [])
+  assert.deepEqual(before.symbols.map(s => s.name), ['@drawable/icon', '@raw/data', '@string/title'])
+  const replacement = write('new.tmp', '<resources><string name="other"/></resources>')
+  fs.renameSync(replacement, original)
+  const changed = run('index')
+  assert.deepEqual(changed.diagnostics.map(d => d.message), ['Unresolved resource @string/title'])
+  write('B.java', 'int title = R.string.other;')
+  assert.deepEqual(run('index').diagnostics, [])
+})

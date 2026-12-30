@@ -149,7 +149,8 @@ fn render(rows: &Vec<Row>, keys: &str, errors: &mut String) -> &str {
 // blank line, the complete JSON response and one blank-terminated block per
 // input. Keep the same traversal order and validate the full key on reuse.
 pub fn index(root: &str) -> &str {
-    let paths = files.list(root, true);
+    let mut stamps: Vec<&str> = Vec.new();
+    let paths = files.list_stamped(root, true, &mut stamps);
     if paths.len() > 10000 { return json.error("Too many files. Open a smaller project folder."); }
     let session = sys.env("BS_SESSION");
     let cache_path = sys.join(session, "analysis-v1");
@@ -160,11 +161,13 @@ pub fn index(root: &str) -> &str {
     manifest.push('\n');
     let mut i: usize = 0;
     while i < paths.len() {
-        let path = paths[i];
+        // Stamps follow the full listing, including skipped and raw files.
+        let slot = i;
+        let path = paths[slot];
         i += 1;
         if !include(path) { continue; }
         let source = source_file(path);
-        let stamp = if source && cacheable { files.stamp(root, path) } else { "-" };
+        let stamp = if source && cacheable { stamps[slot] } else { "-" };
         if str_len(stamp) == 0 { cacheable = false; }
         let quoted = json.quote(path);
         let key = json.cat(quoted, "\t", stamp);
@@ -178,6 +181,13 @@ pub fn index(root: &str) -> &str {
     let mut headers: Vec<&str> = Vec.new();
     let mut block = bytes.len();
     if bytes.len() <= 16777216 && cache.ends_with("\n\n") {
+        // A matching manifest already tells us where the result begins.
+        // Parse the individual headers only for partial reuse after edits.
+        if cache.starts_with(manifest.as_str()) {
+            let start = manifest.len();
+            let end = until(bytes, start, 10);
+            if end > start && end < bytes.len() { return json.slice(cache, start, end); }
+        }
         let first = until(bytes, 0, 10);
         if str_eq(json.slice(cache, 0, first), json.quote(root)) {
             i = first + 1;
@@ -187,9 +197,6 @@ pub fn index(root: &str) -> &str {
                 i = end + 1;
             }
             let stop = until(bytes, i + 1, 10);
-            if cache.starts_with(manifest.as_str()) && stop > i + 1 {
-                return json.slice(cache, i + 1, stop);
-            }
             block = stop + 1;
         }
     }
