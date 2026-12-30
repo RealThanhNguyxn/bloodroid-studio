@@ -1,5 +1,6 @@
 ; ABI glue for builtins missing from the pinned Blood runtime IR.
 ; Only referenced definitions survive whole-program optimization.
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-unknown-linux-gnu"
 
 define i64 @call_handler_op(ptr %fn, ptr %state, ptr %args, i64 %argc, i64 %continuation) {

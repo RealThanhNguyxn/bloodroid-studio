@@ -44,7 +44,9 @@ else
         mv "$tmp/runtime.bc" "$runtime"
     fi
 
-    "$seed" build "$2" --no-cache --build-dir "$tmp" --emit llvm-ir -o "$tmp/app.ll"
+    "$seed" build "$2" --no-cache --build-dir "$tmp" --emit llvm-ir -o "$tmp/raw.ll"
+    # Multiple modules may import the same C function. Keep signature conflicts fatal.
+    awk '!/^declare / || !seen[$0]++' "$tmp/raw.ll" > "$tmp/app.ll"
     # Both modules define bootstrap stubs. Localize them before combining IR.
     opt-18 -strip-debug -passes='internalize,globaldce' -internalize-public-api-list=main \
         "$tmp/app.ll" -o "$tmp/app.bc"
