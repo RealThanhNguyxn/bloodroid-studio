@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Bloodroid Studio
+Comment=Create, build and run Android apps
+Exec=/opt/bloodroid-studio/bloodroid-studio
+Icon=bloodroid-studio
+Terminal=false
+Categories=Development;IDE;
+Keywords=Android;Java;Kotlin;XML;Blood;
+StartupWMClass=bloodroid-studio

@@ -1,5 +1,8 @@
 """Android SDK device operations for the Studio host. Call from a worker thread."""
 
+import base64
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 from pathlib import Path
 import re
@@ -8,7 +11,40 @@ import subprocess
 from threading import Thread
 
 
+VIRTUAL = "@studio"
+# ADB controls are request-local, including debugger cleanup from another thread.
+_socket_dir = ContextVar("adb_socket_dir", default=None)
+
+
+@contextmanager
+def target(serial):
+    from studio_tools import managed
+    folder = managed() / "guest" if serial == VIRTUAL else None
+    token = _socket_dir.set(folder)
+    try:
+        yield "127.0.0.1:15555" if folder else serial
+    finally:
+        _socket_dir.reset(token)
+
+
+def _transport():
+    folder = _socket_dir.get()
+    if not folder:
+        return {}
+    if not (folder / "guest-adb.sock").is_socket():
+        raise RuntimeError("Virtual device disconnected")
+    return dict(cwd=folder, env=dict(os.environ, HOME=str(folder),
+                                    ADB_SERVER_SOCKET="localfilesystem:./guest-adb.sock",
+                                    ADB_MDNS_AUTO_CONNECT="0", ADB_LOCAL_TRANSPORT_MAX_PORT="5554"))
+
+
 def _tool(name):
+    if name == "adb" and _socket_dir.get():
+        # The Blood runner also resolves adb via PATH.
+        executable = shutil.which(name)
+        if not executable:
+            raise RuntimeError("ADB unavailable")
+        return executable
     folder = "platform-tools" if name == "adb" else "emulator"
     for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
         root = os.environ.get(variable)
@@ -28,9 +64,12 @@ def _call(executable, *args, timeout=5, merge=False):
         result = subprocess.run(
             [executable, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT if merge else subprocess.PIPE,
-            timeout=timeout, encoding="utf-8", errors="replace",
+            timeout=timeout, encoding="utf-8", errors="replace", **_transport(),
         )
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
+        # Some adb versions stream JDWP changes indefinitely after the first list.
+        if args[-1:] == ("jdwp",) and exc.stdout:
+            return exc.stdout.decode(errors="replace").strip()
         raise RuntimeError(f"{label} timed out after {timeout}s.") from None
     except OSError as exc:
         raise RuntimeError(str(exc)) from exc
@@ -80,6 +119,29 @@ def _selected_adb(serial):
     return _tool("adb"), "-s", serial
 
 
+def screen(serial, request):
+    """One requested screenshot or a constrained Android input event."""
+    adb = _selected_adb(serial)
+    action = request["action"]
+    if action == "capture":
+        data = subprocess.run([*adb, "exec-out", "screencap", "-p"], capture_output=True,
+                              timeout=30, check=True, **_transport()).stdout
+        if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) > 16 * 1024 * 1024:
+            raise ValueError("Android did not return a supported screenshot")
+        return dict(image=base64.b64encode(data).decode("ascii"))
+    if action == "tap":
+        coords = [request["x"], request["y"]]
+        if any(type(n) is not int or not 0 <= n <= 32767 for n in coords):
+            raise ValueError("Invalid tap position")
+        args = ("tap", *map(str, coords))
+    elif action in ("home", "back", "wakeup"):
+        args = ("keyevent", "KEYCODE_" + action.upper())
+    else:
+        raise ValueError("Invalid screen action")
+    _call(*adb, "shell", "input", *args, timeout=30)
+    return {}
+
+
 def _app_pid(adb, package):
     try:
         pid = _call(*adb, "shell", "pidof", package)
@@ -91,7 +153,7 @@ def _app_pid(adb, package):
 
 
 def _debug(adb, serial, pid):
-    if pid not in _call(*adb, "jdwp").split():
+    if pid not in _call(*adb, "jdwp", timeout=2).split():
         raise RuntimeError(f"PID {pid} is not listed by adb jdwp. Run a debuggable build.")
     target = f"jdwp:{pid}"
     forwards = _call(*adb, "forward", "--list")
@@ -128,12 +190,12 @@ def device_action(action: str, serial: str, apk: str = "", package: str = "",
                 raise RuntimeError("APK not found. Build the app first.")
         adb = _selected_adb(serial)
         if deploy:
-            install = _call(*adb, "install", "-r", str(path), timeout=120, merge=True)
+            install = _call(*adb, "install", "-r", str(path), timeout=480 if _socket_dir.get() else 120, merge=True)
             if "Success" not in install.splitlines():
                 raise RuntimeError(install or "ADB did not confirm installation.")
             log.append(install)
             launch = _call(*adb, "shell", "am", "start", "-W", "-n", component,
-                           timeout=30, merge=True)
+                           timeout=90 if _socket_dir.get() else 30, merge=True)
             if not re.search(r"^Status:\s*ok\s*$", launch, re.MULTILINE):
                 raise RuntimeError(launch or "Android did not confirm launch.")
             log.append(launch)

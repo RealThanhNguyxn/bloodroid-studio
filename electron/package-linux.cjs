@@ -4,19 +4,34 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { name, productName, version, main } = require('../package.json')
 
-function stage(root, runtime, output) {
+function stage(root, runtime, output, { installer = false } = {}) {
   const files = [
     main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/icon.png',
     'server.py', 'engine.py', 'android_build.py', 'android_index.py', 'devices.py',
     'build/core', 'build/android_index'
   ]
-  for (const [dir, pattern] of [['web', /\.(html|js|css|svg)$/], ['template', /\.(xml|java)$/]]) {
+  // The installer requires the integrated host. A development tarball may
+  // also be staged from the base editor without the setup modules.
+  for (const file of ['tool_setup.py', 'studio_tools.py', 'kotlin_tools.py',
+    'setup/build.gradle', 'setup/settings.gradle']) {
+    if (installer || fs.existsSync(path.join(root, file))) files.push(file)
+  }
+  for (const tool of ['provision', 'image', 'runner']) {
+    if (fs.existsSync(path.join(root, 'build', tool)) ||
+        (installer && fs.existsSync(path.join(root, 'guest', tool + '.blood')))) {
+      files.push('build/' + tool)
+    }
+  }
+  for (const [dir, pattern] of [
+    ['web', /\.(html|js|css|svg)$/], ['template', /\.(xml|java|kt)$/]
+  ]) {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       if (entry.isFile() && !entry.name.startsWith('.') && pattern.test(entry.name)) {
         files.push(path.join(dir, entry.name))
       }
     }
   }
+  if (installer && !files.includes('template/MainActivity.kt')) throw new Error('Missing Kotlin template')
   if (!files.includes('web/index.html')) throw new Error('Missing web/index.html')
   for (const file of files) {
     const source = path.join(root, file)
@@ -40,7 +55,7 @@ function stage(root, runtime, output) {
     fs.mkdirSync(path.dirname(dest), { recursive: true })
     fs.copyFileSync(path.join(root, file), dest)
   }
-  fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name, productName, version, main }))
+  fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify({ name, productName, version, main, desktopName: name + '.desktop' }))
 }
 
 if (require.main === module) {

@@ -34,7 +34,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => app.quit())
 
 async function chooseDirectory(parent) {
   const options = { title: 'Open Android project', properties: ['openDirectory'] }
-  const result = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options))
+  const result = await dialog.showOpenDialog(parent, options)
   return result.canceled ? null : result.filePaths[0] ?? null
 }
 
@@ -104,12 +104,10 @@ function confirmUnsavedClose(win) {
 }
 
 async function launch() {
-  // With a path on the command line the Python import and file scan can
-  // overlap Chromium initialization. Only the dialog needs app readiness.
+  // Overlap Python startup and project scanning with Chromium initialization.
   const ready = app.whenReady()
   const args = process.argv.slice(1)
-  const project = projectPath(args, process.defaultApp) ?? await ready.then(() => chooseDirectory())
-  if (!project) return app.quit()
+  const project = projectPath(args, process.defaultApp)
 
   host = startHost(app.getAppPath(), project)
   const [address] = await Promise.all([host.ready, ready])

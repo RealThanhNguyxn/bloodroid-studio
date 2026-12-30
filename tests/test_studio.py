@@ -3,6 +3,7 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from android_build import create_project
@@ -23,6 +24,23 @@ class StudioTest(unittest.TestCase):
         threading.Thread(target=self.host.serve_forever,daemon=True).start()
         self.addCleanup(self.host.server_close)
         self.addCleanup(self.host.shutdown)
+
+    def test_welcome_does_not_scan_and_supports_both_languages(self):
+        with patch("server.os.walk", side_effect=AssertionError("unrequested project scan")):
+            host = Studio(None, 0)
+            self.addCleanup(host.server_close)
+            welcome = host.route("info", {})
+            self.assertIsNone(welcome["root"])
+            self.assertEqual(welcome["files"], [])
+            with self.assertRaises(ValueError):
+                host.route("read", dict(key=welcome["key"], path="secret.txt"))
+        info = welcome
+        for language, ext in (("java", ".java"), ("kotlin", ".kt")):
+            info = host.route("create", dict(key=info["key"], name="Hello",
+                              root=str(self.project.parent/language),
+                              package="org.demo.app", language=language))
+            self.assertTrue(any(path.endswith("MainActivity" + ext) for path in info["files"]))
+        self.assertEqual(host.route("open", dict(key=info["key"], root=str(self.project)))["name"], "Orbit")
 
     def test_scope(self):
         p = self.host.project

@@ -11,3 +11,6 @@ if [ ! -x "$root/bootstrap/seed" ]; then
 fi
 perf/native.sh "$root" core.blood build/core
 BLOOD_ROOT="$root" ./build_index.sh
+for tool in image provision runner; do
+    perf/native.sh "$root" "guest/$tool.blood" "build/$tool"
+done

@@ -27,6 +27,13 @@ class DeviceTests(unittest.TestCase):
         path.chmod(0o700)
         return path
 
+    def test_streaming_jdwp(self):
+        partial = subprocess.TimeoutExpired("adb", 2, output=b"142\n175\n")
+        with patch("subprocess.run", side_effect=partial):
+            self.assertEqual(studio._call("adb", "-s", "phone", "jdwp"), "142\n175")
+            with self.assertRaisesRegex(RuntimeError, "timed out"):
+                studio._call("adb", "-s", "phone", "install", "app.apk")
+
     def test_discovery(self):
         self.tool("adb", """
             [ "$*" = "devices -l" ] || exit 1

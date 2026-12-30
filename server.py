@@ -14,6 +14,9 @@ import tempfile
 import threading
 from urllib.parse import urlsplit
 
+import tool_setup
+import devices
+from studio_tools import Tools
 from engine import analyze, native, search
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -85,7 +88,8 @@ class Debugger:
                 serial, port = self.forward
                 self.forward = None
                 try:
-                    _call(_tool("adb"), "-s", serial, "forward", "--remove", f"tcp:{port}")
+                    with devices.target(serial) as transport:
+                        _call(_tool("adb"), "-s", transport, "forward", "--remove", f"tcp:{port}")
                 except RuntimeError as exc:
                     self.log += f"\nCould not remove JDWP forward: {exc}"
 
@@ -139,7 +143,8 @@ class Project:
         return self.info()
 
     def info(self):
-        return dict(root=str(self.root), name=self.root.name, key=self.key, files=self.files)
+        return dict(root=str(self.root), name=self.root.name, key=self.key, files=self.files,
+                    projects=str(Path.home() / "BloodroidProjects"))
 
     def save(self, name, text, expected):
         data = text.encode()
@@ -193,6 +198,7 @@ class Project:
                 if stage == "build":
                     if request.get("trust") is not True:
                         raise ValueError("Confirm that you trust this project's build scripts")
+                    tool_setup.configure()
                     result = build_project(self.root)
                     self.artifact = {k: result[k] for k in ("apk", "package", "activity")} if result["ok"] else {}
                 elif stage == "emulator":
@@ -202,7 +208,8 @@ class Project:
                         raise ValueError("Build or run the app first")
                     if stage in ("debug", "run", "stop"):
                         self.debugger.close()
-                    result = device_action(stage, request["serial"], **self.artifact)
+                    with devices.target(request["serial"]) as serial:
+                        result = device_action(stage, serial, **self.artifact)
                     if stage == "debug" and result["ok"]:
                         self.debugger.attach(result["port"], request["serial"], result["owned"])
                 logs.append(result["log"])
@@ -214,7 +221,6 @@ class Project:
 
 
 def inventory():
-    import devices
     result = dict(devices=[], avds=[], errors=[])
     for key in ("devices", "avds"):
         try:
@@ -226,7 +232,10 @@ def inventory():
 
 class Studio(ThreadingHTTPServer):
     def __init__(self, project, port):
-        self.project = Project(project)
+        self.project = Project(project) if project else None
+        self.welcome_key = secrets.token_hex(12)
+        self.tools = Tools()
+        tool_setup.configure()
         self.token = secrets.token_urlsafe(32)
         self.switch = threading.Lock()
         super().__init__(("127.0.0.1", port), Handler)
@@ -234,26 +243,56 @@ class Studio(ThreadingHTTPServer):
 
     def route(self, op, req):
         if op == "info":
+            if self.project is None:
+                return dict(key=self.welcome_key, root=None, files=[],
+                            projects=str(Path.home() / "BloodroidProjects"))
             return self.project.info()
         if op == "devices":
-            return inventory()
+            result = inventory()
+            result["virtual"] = self.tools.device_state()
+            if result["virtual"]["state"] == "ready":
+                result["devices"].insert(0, dict(serial=devices.VIRTUAL, model="Android 9 · Studio", state="device"))
+            return result
+        if op == "tools":
+            return self.tools.status()
+        if op == "license":
+            return self.tools.terms(req)
+        if op == "install":
+            if self.project and self.project.busy.locked():
+                raise ValueError("Finish the current task before setup")
+            return self.tools.install(req)
+        if op == "cancel":
+            self.tools.download.cancel()
+            return self.tools.download.snapshot()
+        if op == "progress":
+            snapshot = self.tools.download.snapshot()
+            if snapshot["ok"]:
+                tool_setup.configure()
+            return snapshot
+        if op == "virtual":
+            return self.tools.device(req["action"])
         project = self.project
-        if req.get("key") != project.key:
+        if req.get("key") != (project.key if project else self.welcome_key):
             raise ValueError("Project changed. Reload to continue.")
         if op in ("open", "create"):
             with self.switch:
-                if project.busy.locked():
+                if self.project is not project:
+                    raise ValueError("Project changed. Reload to continue.")
+                if project and project.busy.locked():
                     raise ValueError("Wait for the current task to finish")
                 root = Path(req["root"]).expanduser()
                 if not root.is_absolute():
                     raise ValueError("Use an absolute folder path")
                 if op == "create":
                     from android_build import create_project
-                    create_project(root, req["name"], req["package"])
+                    create_project(root, req["name"], req["package"], language=req.get("language", "java"))
                 next_project = Project(root)
-                project.debugger.close()
+                if project:
+                    project.debugger.close()
                 self.project = next_project
                 return self.project.info()
+        if project is None:
+            raise ValueError("Create or open an Android project first")
         if op == "refresh":
             return project.refresh()
         if op == "read":
@@ -271,7 +310,16 @@ class Studio(ThreadingHTTPServer):
             return project.find(req["query"], req["edits"])
         if op == "debug":
             return project.debugger.message(req["command"])
+        uses_device = op == "screen" or (op == "execute" and req["action"] not in ("build", "emulator"))
+        if uses_device and req.get("serial") == devices.VIRTUAL:
+            if self.tools.device_state()["state"] != "ready":
+                raise ValueError("Virtual device is not ready")
+        if op == "screen":
+            with devices.target(req["serial"]) as serial:
+                return devices.screen(serial, req)
         if op == "execute":
+            if self.tools.download.snapshot()["active"]:
+                raise ValueError("Wait for setup to finish or cancel it before building")
             return project.execute(req)
         raise ValueError("Unknown operation")
 
@@ -289,7 +337,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # The window closed during a request.
 
     def allowed(self):
         return ("http://" + self.headers.get("Host", "") == self.server.origin
@@ -321,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=0)
-    parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--project", type=Path)
     args = parser.parse_args()
     with Studio(args.project, args.port) as studio:
         print(f"BLOODROID_URL={studio.origin}/?token={studio.token}", flush=True)
@@ -331,4 +382,6 @@ if __name__ == "__main__":
         try:
             studio.serve_forever()
         finally:
-            studio.project.debugger.close()
+            studio.tools.close()
+            if studio.project:
+                studio.project.debugger.close()

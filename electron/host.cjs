@@ -20,9 +20,14 @@ function localURL(value) {
 }
 
 function startHost(root, project, timeout = 20000) {
-  const child = spawn('python3', ['server.py', '--port', '0', '--project', project], {
+  // Graphical sessions can omit sbin and the distribution's Android tools.
+  const PATH = [process.env.PATH, '/usr/lib/android-sdk/build-tools/debian',
+    '/usr/lib/android-sdk/platform-tools', '/usr/sbin', '/usr/bin'].filter(Boolean).join(path.delimiter)
+  const args = ['server.py', '--port', '0']
+  if (project) args.push('--project', project)
+  const child = spawn('python3', args, {
     cwd: root,
-    env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
+    env: { ...process.env, PATH, PYTHONDONTWRITEBYTECODE: '1' },
     stdio: ['ignore', 'pipe', 'inherit']
   })
   const lines = createInterface({ input: child.stdout })

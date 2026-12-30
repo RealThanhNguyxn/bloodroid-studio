@@ -1,3 +1,4 @@
+import {createSetup} from './setup.js'
 import {createEditor} from './editor.js'
 import {renderPreview} from './preview.js'
 import {icon} from './icons.js'
@@ -48,6 +49,7 @@ async function api(op, args = {}) {
   return data
 }
 
+const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})
 const editor = createEditor($('editor'), {
   onChange(text) {
     current.text = text
@@ -275,6 +277,7 @@ for (const b of all('[data-side]')) b.onclick = () => showSide(b.dataset.side,tr
 
 function layouts() { return project.files.filter(p => /res\/layout[^/]*\/.*\.xml$/.test(p)) }
 function showPreview(show) {
+  if (show) endScreen()
   $('design').hidden = !show
   $('togglePreview').classList.toggle('active',show)
   if (show) preview()
@@ -329,7 +332,8 @@ function ask(title, submit, fields, action, message) {
   if (message) $('fields').append(node('p',message))
   for (const [name,label,value] of fields) {
     const field = node('label',label), row = node('div','','actions')
-    const input = node('input')
+    const input = node(name==='language'?'select':'input')
+    if (name==='language') input.append(new Option('Java · XML','java'),new Option('Kotlin · XML','kotlin'))
     Object.assign(input,{name,value,required:true,spellcheck:false})
     row.append(input)
     if (name === 'root' && window.bloodroid) row.append(button('Browse',async e => {
@@ -356,14 +360,23 @@ $('project').onclick = () => $('menu').hidden = !$('menu').hidden
 document.addEventListener('click',e => { if (!e.target.closest('#project')) $('menu').hidden = true })
 function changeProject(create) {
   if (running) return warn('Wait for the current task to finish.')
-  const fields = create ? [['name','App name','Orbit'],['package','Application ID','com.example.orbit']]:[]
-  fields.push(['root',create?'New or empty directory':'Project directory',create?project.root+'/Orbit':project.root])
+  const fields = create ? [['name','App name','Orbit'],['package','Application ID','com.example.orbit'],['language','Language','java']]:[]
+  fields.push(['root',create?'New or empty directory':'Project directory',create?project.projects+'/Orbit':project.root || project.projects])
   ask(create?'New Android project':'Open project',create?'Create project':'Open',fields,
     async args => loadProject(await api(create?'create':'open',args)),
-    modified().length?'Switching projects will discard unsaved edits.':create?'Java activity · XML layout · Focus timer':null)
+    modified().length?'Switching projects will discard unsaved edits.':create?'Focus timer · Kotlin tools can be installed on first build.':null)
+  if (create) {
+    const inputs = $('form').elements
+    let folder = inputs.root.value, appId = inputs.package.value
+    inputs.namedItem('name').oninput = e => {
+      const name = e.target.value.trim().replace(/[^a-zA-Z0-9_-]/g,'') || 'Orbit'
+      if (inputs.root.value===folder) inputs.root.value = folder = project.projects+'/'+name
+      if (inputs.package.value===appId) inputs.package.value = appId = 'com.example.'+name.toLowerCase().replace(/-/g,'_').replace(/^[^a-z]/,'app$&')
+    }
+  }
 }
-$('newProject').onclick = $('welcomeNew').onclick = () => changeProject(true)
-$('openProject').onclick = $('welcomeOpen').onclick = () => changeProject(false)
+$('newProject').onclick = $('startNew').onclick = $('welcomeNew').onclick = () => changeProject(true)
+$('openProject').onclick = $('startOpen').onclick = $('welcomeOpen').onclick = () => changeProject(false)
 $('addFile').onclick = $('newFile').onclick = () => ask('New file','Create',[['path','Project-relative path','']],async ({path})=>{
   await api('save',{path,text:''})
   await refresh()
@@ -375,7 +388,12 @@ $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']]
 async function loadProject(info) {
   ++generation
   clearInterval(debugTimer)
+  endScreen()
   project = info
+  $('home').hidden = !!info.root
+  document.body.classList.toggle('starting',!info.root)
+  if (!info.root) return setup.welcome()
+  refreshDevices()
   trusted = false
   tabs.clear()
   resources.clear()
@@ -398,15 +416,94 @@ async function loadProject(info) {
   if (first) await openFile(first)
   status('Ready')
 }
+let screenSession, bootTimer, deviceQuery = 0
+function endScreen() {
+  clearTimeout(screenSession?.timer)
+  screenSession = null
+  $('capture').hidden = $('screen').hidden = true
+  $('capture').removeAttribute('src')
+}
+async function screenAction(action,point = {}) {
+  const session = screenSession
+  if (!session) return
+  clearTimeout(session.timer)
+  try {
+    if (action!=='capture') await api('screen',{serial:session.serial,action,...point})
+    if (session!==screenSession || session.busy) return
+    session.busy = true
+    const result = await api('screen',{serial:session.serial,action:'capture'})
+    if (session!==screenSession) return
+    session.busy = false
+    $('capture').src = 'data:image/png;base64,'+result.image
+    $('capture').hidden = false
+    session.timer = setTimeout(()=>screenAction('capture'),1000)
+  } catch (error) {
+    if (screenSession===session) {
+      endScreen()
+      warn(error)
+    }
+  }
+}
+function viewScreen() {
+  const serial = $('device').value
+  if (!serial) return warn('Select a connected device first.')
+  endScreen()
+  showPreview(false)
+  screenSession = {serial}
+  $('source').textContent = $('device').selectedOptions[0].text
+  $('screen').hidden = false
+  screenAction('capture')
+}
+$('capture').onclick = e=>{
+  const img = e.target, rect = img.getBoundingClientRect()
+  screenAction('tap',{x:Math.floor((e.clientX-rect.left)*img.naturalWidth/rect.width),
+                      y:Math.floor((e.clientY-rect.top)*img.naturalHeight/rect.height)})
+}
+for (const b of all('[data-input]')) b.onclick = ()=>screenAction(b.dataset.input)
+$('closeScreen').onclick = () => { endScreen(); showPreview(!!layout) }
+$('device').onchange = () => {
+  delete $('device').dataset.unselected
+  endScreen()
+  if (tool==='Devices' || tool==='Build') showTool(tool)
+}
+
+async function virtual(action) {
+  if (running) return warn('Wait for the current task to finish.')
+  if (action==='start') {
+    const tools = await api('tools')
+    if (!tools.guest || !tools.runnerAvailable) return setup.open('guest')
+  }
+  if (action==='stop' && screenSession?.serial==='@studio') endScreen()
+  await api('virtual',{action})
+  await refreshDevices()
+}
 async function refreshDevices() {
+  const id = ++deviceQuery
+  clearTimeout(bootTimer)
+  const next = await api('devices')
+  if (id!==deviceQuery) return
   const selected = $('device').value
-  inventory = await api('devices')
+  const starting = inventory.virtual?.state==='starting'
+  inventory = next
+  const state = next.virtual?.state
+  if (state==='starting' || (state==='ready' && tool==='Devices')) {
+    bootTimer = setTimeout(refreshDevices,3500)
+  }
+  if (starting && state==='ready') status('Virtual device ready')
+  if (starting && state==='stopped') status('Virtual device stopped')
   $('device').replaceChildren()
   for (const d of inventory.devices) {
     if (d.state === 'device') $('device').append(new Option(d.model || d.serial,d.serial))
   }
   if (!$('device').length) $('device').append(new Option('No devices',''))
-  if (selected && [...$('device').options].some(o=>o.value===selected)) $('device').value = selected
+  if (starting && state==='ready') $('device').value = '@studio'
+  else if (selected && [...$('device').options].some(o=>o.value===selected)) $('device').value = selected
+  else if (selected || $('device').dataset.unselected) {
+    if ($('device').value) $('device').prepend(new Option('Select device',''))
+    $('device').value = ''
+    $('device').dataset.unselected = 'true'
+  }
+  if (screenSession && screenSession.serial!==$('device').value) endScreen()
   if (tool === 'Devices') showTool(tool)
 }
 function showTool(name) {
@@ -422,9 +519,18 @@ function showTool(name) {
   output.append(actions)
   if (tool === 'Devices') {
     actions.append(button('Refresh devices',refreshDevices,'primary'))
+    const vm = inventory.virtual, state = vm?.state
+    if (state==='starting' || state==='ready') {
+      actions.append(button('Stop virtual device',()=>virtual('stop'),'secondary'))
+      output.append(hint(state==='starting'?'Starting Android 9… Software emulation can take several minutes.':'Android 9 · Disposable test device. Stopping discards all changes.'))
+    } else {
+      actions.append(button('Start virtual device',()=>virtual('start'),'secondary'))
+      if (vm?.ok===false) output.append(node('pre',vm.log,'red'))
+    }
+    if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
     for (const name of inventory.avds) actions.append(button('Start '+name,()=>execute('emulator',name)))
-    if (!inventory.devices.length) output.append(hint('Connect an Android device with USB debugging enabled or start a configured AVD.'))
-    for (const d of inventory.devices) output.append(hint([d.model,d.serial,d.state].join(' · ')))
+    if (!inventory.devices.length && state!=='starting') output.append(hint('Set up a test device with Start virtual device, connect a USB debugging device or start an existing AVD.'))
+    for (const d of inventory.devices) output.append(hint([d.model,d.serial==='@studio'?'127.0.0.1:15555':d.serial,d.state].join(' · ')))
     for (const msg of inventory.errors) output.append(hint(msg))
   }
   if (tool === 'Logcat') actions.append(button('Read latest logs',()=>execute('logcat'),'primary'))
@@ -438,7 +544,10 @@ function showTool(name) {
       if (pkg) debug('stop at '+pkg+'.'+basename(current.path).slice(0,-5)+':'+(current.line||1))
     }))
   }
-  if (tool === 'Build') actions.append(button('Build APK',()=>execute('build')))
+  if (tool === 'Build') {
+    actions.append(button('Build APK',()=>execute('build')))
+    if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
+  }
   output.append(node('pre',logs[tool] || '','log'))
 }
 async function debug(command) {
@@ -462,7 +571,7 @@ async function execute(action,avd) {
   if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
     trusted = true
     execute(action,avd)
-  }, 'Building can execute scripts in '+project.root+'. Only continue if you trust this project. This choice lasts until you switch projects or close Studio.')
+  }, 'Building may access the network and execute scripts in '+project.root+'. Only continue if you trust this project. This choice lasts until you switch projects or close Studio.')
   const destination = ({logcat:'Logcat',debug:'Debug',emulator:'Devices'})[action] || 'Build'
   if (['run','stop','debug'].includes(action)) clearInterval(debugTimer)
   document.body.classList.add('busy')
@@ -470,12 +579,13 @@ async function execute(action,avd) {
   for (const b of all('[data-action]')) b.disabled = true
   try {
     if (build) await saveAll()
-    status(action+' in progress…')
+    status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
     showTool(destination)
     const result = await api('execute',{action,serial,trust:trusted,avd})
     status(result.ok ? action+' completed' : action+' failed')
     logs[destination] = result.log
+    if (!result.ok && result.log.includes('Kotlin tools missing or damaged')) setup.open('kotlin')
     if (action === 'debug' && result.ok) debugTimer = setInterval(()=>debug(''),800)
   } catch (error) {
     status(action+' failed')
@@ -496,7 +606,7 @@ for (const b of all('[data-tool]')) b.onclick = () => {
 $('collapse').onclick = () => showTool(tool?null:'Problems')
 $('showDevices').onclick = () => { showTool('Devices'); refreshDevices() }
 document.addEventListener('keydown',e=>{
-  if (e.defaultPrevented || $('dialog').open) return
+  if (e.defaultPrevented || $('dialog').open || $('setup').open || !project?.root) return
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
   if (mod && key === 's') saveAll(e.shiftKey?modified():[current])
   else if (mod && key === 'f' && e.shiftKey) showSide('Search')
@@ -510,5 +620,4 @@ document.addEventListener('keydown',e=>{
   else return
   e.preventDefault()
 })
-refreshDevices()
 loadProject(await api('info'))

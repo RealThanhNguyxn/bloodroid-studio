@@ -1,14 +1,16 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 import android_build
+import kotlin_tools
 from android_build import _debug_manifest, _platform, _run, _tool, build_project, create_project
 
 requires_core = unittest.skipUnless(
@@ -37,6 +39,17 @@ class ProjectTest(unittest.TestCase):
             self.assertTrue((self.main / f"res/drawable/{name}.xml").is_file())
         self.assertNotIn("package", ET.parse(self.main / "AndroidManifest.xml").getroot().attrib)
 
+    @requires_core
+    @patch("kotlin_tools.urlopen", side_effect=AssertionError("unexpected download"))
+    def test_kotlin_scaffold_without_tools(self, _fetch):
+        with patch.dict(os.environ, XDG_DATA_HOME=str(self.root.parent / "empty")):
+            create_project(self.root, "Clock", "com.test.clock", language="kotlin")
+        source = self.main / "java/com/test/clock/MainActivity.kt"
+        self.assertIn("package com.test.clock", source.read_text())
+        self.assertFalse(list(self.main.rglob("*.java")))
+        self.assertIn("org.jetbrains.kotlin.android", (self.root / "app/build.gradle").read_text())
+        self.assertTrue((self.main / "res/layout/activity_main.xml").exists())
+
     def test_invalid_native_plan(self):
         with patch.object(Path, "is_file", return_value=True), patch(
                 "android_build.subprocess.check_output", return_value=b"bad.xml ../bad.xml") as plan:
@@ -45,7 +58,57 @@ class ProjectTest(unittest.TestCase):
             self.assertEqual(plan.call_args.kwargs["input"], b"Pcom.example")
         self.assertFalse(self.root.exists())
 
+    def test_managed_gradle_only(self):
+        self.root.mkdir()
+        (self.root / "settings.gradle").touch()
+        setup = Mock()
+        with patch.dict(sys.modules, tool_setup=setup), patch("shutil.which", return_value="/bin/gradle"):
+            setup.gradle_path.return_value = None
+            self.assertEqual(android_build._gradle_command(self.root), [])
+            setup.gradle_path.return_value = "/managed/gradle"
+            self.assertEqual(android_build._gradle_command(self.root), ["/managed/gradle"])
+
+    def test_missing_kotlin_is_actionable_and_offline(self):
+        (self.main / "kotlin").mkdir(parents=True)
+        (self.main / "kotlin/Clock.kt").touch()
+        (self.main / "AndroidManifest.xml").write_text('<manifest package="org.demo"><application/></manifest>')
+        with patch("android_build._platform", return_value="android.jar"), \
+                patch("kotlin_tools.urlopen", side_effect=AssertionError("unexpected download")), \
+                patch.dict(os.environ, XDG_DATA_HOME=str(self.root.parent / "empty")):
+            result = build_project(self.root)
+        self.assertFalse(result["ok"])
+        self.assertIn("Install Kotlin tools", result["log"])
+        self.assertEqual(result["apk"], "")
+
+    @requires_core
+    def test_real_kotlin_apk(self):
+        if not kotlin_tools.ready():
+            self.skipTest("Studio Kotlin setup is required for this offline test")
+        cache = kotlin_tools.jars()["r8"].parents[3]
+        create_project(self.root, "Kotlin Timer", "org.demo.clock", "kotlin")
+        # Exercise Kotlin reading Java declarations and javac reading Kotlin.
+        (self.main / "java/org/demo/clock/Helper.java").write_text(
+            "package org.demo.clock; public class Helper { MainActivity activity; }")
+        (self.main / "kotlin").mkdir()
+        (self.main / "kotlin/Extra.kt").write_text("package org.demo.clock\nclass Extra(val helper: Helper)")
+        with patch.dict(os.environ, HOME=str(self.root.parent), XDG_DATA_HOME=str(cache)), \
+                patch("android_build._gradle_command", return_value=[]), \
+                patch("kotlin_tools.urlopen", side_effect=AssertionError("unexpected download")):
+            result = build_project(self.root)
+        self.assertTrue(result["ok"], result["log"])
+        self.assertEqual(result["activity"], "org.demo.clock.MainActivity")
+        with ZipFile(result["apk"]) as archive:
+            dex = archive.read("classes.dex")
+            for name in (b"Lorg/demo/clock/MainActivity;", b"Lorg/demo/clock/Extra;",
+                         b"Lorg/demo/clock/Helper;", b"Lkotlin/jvm/internal/Intrinsics;"):
+                self.assertTrue(name in dex, name)
+        subprocess.run([_tool("zipalign"), "-c", "4", result["apk"]], check=True)
+
     def test_bad_inputs_leave_no_files(self):
+        with self.assertRaises(ValueError):
+            create_project(self.root, "Demo", "org.test", "other")
+        with self.assertRaises(ValueError):
+            create_project(self.root, "Demo", "org.when", "kotlin")
         for package in ("", "app", ".x", "../x", "x..y", "a.class", "x.0", "a.b';println(1)"):
             with self.subTest(package=package), self.assertRaises(ValueError):
                 create_project(self.root, "Demo", package)

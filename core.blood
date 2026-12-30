@@ -195,7 +195,7 @@ fn search(s: &Vec<i32>) {
 
 // Validate application IDs and return a template-to-path plan.
 // The host substitutes {packagePath} only after this check succeeds.
-fn project(s: &Vec<i32>) -> i32 {
+fn project(s: &Vec<i32>, kotlin: bool) -> i32 {
     let mut i: usize = 0;
     let mut first: bool = true;
     let mut segments: usize = 1;
@@ -211,7 +211,11 @@ fn project(s: &Vec<i32>) -> i32 {
     }
     if first || segments < 2 || i > 150 { return 1; }
     println_str("AndroidManifest.xml app/src/main/AndroidManifest.xml");
-    println_str("MainActivity.java app/src/main/java/{packagePath}/MainActivity.java");
+    if kotlin {
+        println_str("MainActivity.kt app/src/main/java/{packagePath}/MainActivity.kt");
+    } else {
+        println_str("MainActivity.java app/src/main/java/{packagePath}/MainActivity.java");
+    }
     println_str("activity_main.xml app/src/main/res/layout/activity_main.xml");
     println_str("strings.xml app/src/main/res/values/strings.xml");
     println_str("button.xml app/src/main/res/drawable/button.xml");
@@ -235,7 +239,7 @@ fn workflow(s: &Vec<i32>) -> i32 {
 fn main() -> i32 {
     let mode: i32 = libc.getchar();
     let s: Vec<i32> = input();
-    if mode == 80 { return project(&s); }
+    if mode == 80 || mode == 75 { return project(&s, mode == 75); }
     if mode == 87 { return workflow(&s); }
     if mode == 83 { search(&s); }
     else { analyze(&s, mode == 88); }

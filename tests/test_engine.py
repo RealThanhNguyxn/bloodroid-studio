@@ -28,4 +28,6 @@ class EngineTests(unittest.TestCase):
 
     def test_plan(self):
         self.assertIn("MainActivity.java app/src/main/java/{packagePath}/MainActivity.java", native(b"Pcom.example.clock"))
+        self.assertIn("MainActivity.kt app/src/main/java/{packagePath}/MainActivity.kt", native(b"Kcom.example.clock"))
+        self.assertNotIn("MainActivity.java", " ".join(native(b"Kcom.example.clock")))
         self.assertEqual(native(b"WD"), ["build", "debug"])

@@ -12,7 +12,8 @@ app.getAppPath = () => root
 fs.writeFileSync(path.join(root, 'server.py'), `
 import http.server, os, sys, threading
 from pathlib import Path
-assert sys.argv[-2:] == ['--project', '/tmp/First project'], sys.argv
+assert sys.argv == ['server.py', '--port', '0'], sys.argv
+assert '/usr/lib/android-sdk/build-tools/debian' in os.environ['PATH'].split(':')
 Path('pid').write_text(str(os.getpid()))
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
@@ -27,7 +28,7 @@ server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
 print(f'BLOODROID_URL=http://127.0.0.1:{server.server_port}/?token=abc', flush=True)
 server.serve_forever()
 `)
-const selections = ['/tmp/First project', '/tmp/Second project', null]
+const selections = ['/tmp/Second project', null]
 dialog.showOpenDialog = async (...args) => {
   assert.deepEqual(args.at(-1).properties, ['openDirectory'])
   const file = selections.shift()

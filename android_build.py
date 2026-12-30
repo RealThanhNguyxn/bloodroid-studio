@@ -1,4 +1,4 @@
-"""Create a Java/XML Android app and build a debug APK using local tools."""
+"""Create Java or Kotlin XML Android apps and build debug APKs using local tools."""
 
 import os
 from pathlib import Path
@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 from zipfile import ZipFile
+
+import kotlin_tools
 
 
 _KEYWORDS = set("""
@@ -30,9 +32,15 @@ def _validate_package(package):
         raise ValueError("Expected a Java application ID such as com.example.app")
 
 
-def create_project(root: Path, name: str, package: str):
+def create_project(root: Path, name: str, package: str, language: str = "java"):
     """Populate a new or empty directory. Never overwrite an existing project."""
     _validate_package(package)
+    if language not in ("java", "kotlin"):
+        raise ValueError("Choose Java or Kotlin")
+    kotlin = language == "kotlin"
+    if kotlin and set(package.split(".")) & set(
+            "as fun in is object typealias val var when typeof".split()):
+        raise ValueError("Use an application ID without Kotlin keywords")
     if not name.strip() or not name.isprintable():
         raise ValueError("Expected a nonempty, printable app name")
     root = Path(root)
@@ -41,8 +49,8 @@ def create_project(root: Path, name: str, package: str):
     base = Path(__file__).resolve().parent
     core = base / "build/core"
     if not core.is_file():
-        raise RuntimeError("Build the native Blood core with ./build.sh before creating a project")
-    plan = subprocess.check_output([core], input=("P" + package).encode(), timeout=12)
+        raise RuntimeError("The native Blood core is missing. Repair the Studio installation.")
+    plan = subprocess.check_output([core], input=(b"K" if kotlin else b"P") + package.encode(), timeout=12)
     # Android string quoting preserves whitespace, apostrophes and leading @ / ?.
     label = escape(name.replace("\\", "\\\\").replace('"', '\\"'))
     if name.startswith(("@", "?")) or "'" in name or name != " ".join(name.split()):
@@ -74,12 +82,21 @@ def create_project(root: Path, name: str, package: str):
     }
 }
 
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
 rootProject.name = 'AndroidApp'
 include ':app'
 """)
+    plugin = f"    id 'org.jetbrains.kotlin.android' version '{kotlin_tools.VERSION}'\n" if kotlin else ""
+    options = "    kotlinOptions { jvmTarget = '1.8' }\n" if kotlin else ""
     write("app/build.gradle", f"""plugins {{
     id 'com.android.application' version '8.7.3'
-}}
+{plugin}}}
 
 android {{
     namespace '{package}'
@@ -92,7 +109,7 @@ android {{
         versionCode 1
         versionName '1.0'
     }}
-}}
+{options}}}
 """)
     for relative, text in files:
         write(relative, text)
@@ -166,7 +183,14 @@ def _gradle_command(root):
     wrapper = root / "gradlew"
     if wrapper.is_file():
         return [str(wrapper)] if os.access(wrapper, os.X_OK) else ["/bin/sh", str(wrapper)]
-    gradle = shutil.which("gradle")
+    # A system Gradle may be too old for AGP or lack a compatible SDK.
+    try:
+        import tool_setup
+    except ModuleNotFoundError as error:
+        if error.name != "tool_setup":
+            raise
+        return []
+    gradle = tool_setup.gradle_path()
     if gradle and any(root.glob("settings.gradle*")):
         return [gradle]
     return []
@@ -256,25 +280,47 @@ def _standalone(app, work, log):
     minimum = _debug_manifest(app, work)
     jar = _platform()
     log.append(f"Android SDK • {jar}\n")
-    if any(src.rglob("*.kt")):
-        raise ValueError("Kotlin sources require Gradle")
-    sources = sorted((src / "java").rglob("*.java"))
-    if not sources:
-        raise ValueError("Expected Java sources in app/src/main/java")
+    folders = (src / "java", src / "kotlin")
+    kotlin = sorted(path for folder in folders for path in folder.rglob("*.kt"))
+    sources = sorted(path for folder in folders for path in folder.rglob("*.java"))
+    if not kotlin and not sources:
+        raise ValueError("Expected Java or Kotlin sources in app/src/main")
+    if kotlin and not kotlin_tools.ready():
+        raise ValueError("Kotlin tools missing or damaged. Install Kotlin tools in Studio setup, then build again.")
     (work / "gen").mkdir()
     (work / "classes").mkdir()
     assets = ["-A", src / "assets"] if (src / "assets").is_dir() else []
     log.append("Resources • aapt\n")
     _run([_require("aapt"), "package", "-M", "AndroidManifest.xml", "-I", jar,
           "-S", src / "res", *assets, "-J", "gen", "-F", "unsigned.apk"], work)
+    sources.extend((work / "gen").rglob("*.java"))
+    java_cp = "classes"
+    dex_libs = []
+    dexer = [_tool("d8")]
+    if kotlin:
+        jars = kotlin_tools.jars()
+        compiler = os.pathsep.join(str(p) for name, p in jars.items() if name != "r8")
+        stdlib = jars["kotlin-stdlib"]
+        # These short-lived JVMs usually exit before more expensive JIT
+        # optimizations pay off. Avoid running a persistent build daemon.
+        java = ["java", "-XX:TieredStopAtLevel=1", "-Xmx512m", "-cp"]
+        log.append(f"Compile • Kotlin {kotlin_tools.VERSION}\n")
+        # The Kotlin compiler reads Java symbols (including R.java). javac
+        # then sees the Kotlin output, allowing mixed-source projects.
+        log.append(_run([*java, compiler, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
+                         "-no-jdk", "-no-stdlib", "-no-reflect", "-jvm-target", "1.8",
+                         "-classpath", f"{jar}{os.pathsep}{stdlib}", "-d", "classes",
+                         *kotlin, *sources], work))
+        java_cp += os.pathsep + str(stdlib)
+        dexer = [*java, jars["r8"], "com.android.tools.r8.D8"]
+        dex_libs.append(stdlib)
     log.append("Compile • javac\n")
     _run(["javac", "-encoding", "UTF-8", "-proc:none", "-source", "8", "-target", "8",
-          "-bootclasspath", jar, "-d", "classes", *sources, *(work / "gen").rglob("*.java")], work)
-    d8 = _tool("d8")
-    if d8:
+          "-bootclasspath", jar, "-classpath", java_cp, "-d", "classes", *sources], work)
+    if dexer[0]:
         log.append("Dex • d8\n")
-        _run([d8, "--lib", jar, "--min-api", minimum, "--output", ".",
-              *(work / "classes").rglob("*.class")], work)
+        log.append(_run([*dexer, "--lib", jar, "--min-api", minimum, "--output", ".",
+                         *(work / "classes").rglob("*.class"), *dex_libs], work))
     else:
         log.append("Dex • dx\n")
         dx = _tool("dx") or _require("dalvik-exchange")
