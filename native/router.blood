@@ -90,6 +90,11 @@ fn switch_project(path: &str, create: bool, req: &str) -> &str {
     if !root.starts_with("/") || str_eq(root, "/") { return json.error("Use an absolute project folder path"); }
     let token = key();
     if create {
+        let language = json.field(req, "language");
+        if !json.field(req, "name").starts_with("\"") || !json.field(req, "package").starts_with("\"") ||
+           (str_len(language) > 0 && !language.starts_with("\"")) {
+            return json.error("Project name, package and language must be strings");
+        }
         let mut data = String.new();
         data.push_str(json.cat("{\"root\":", json.quote(root), ",\"name\":"));
         data.push_str(json.quote(json.get(req, "name")));
@@ -257,7 +262,7 @@ fn route(op: &str, req: &str) -> &str {
        !sys.env("BS_DATA").starts_with("/") {
         return json.error("Studio session is not configured");
     }
-    if str_len(req) > 8388608 || files.failed(files.checked(req)) || !json.valid(req) || !json.is_object(req) {
+    if str_len(req) > 8388608 || files.failed(files.checked(req)) || !json.request(req) {
         return json.error("Invalid or oversized JSON request");
     }
     if str_eq(op, "shutdown") {

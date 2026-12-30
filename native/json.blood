@@ -254,7 +254,7 @@ pub fn at(array: &str, index: usize) -> &str {
     ""
 }
 
-pub fn keys(obj: &str) -> Vec<&str> {
+fn bounded_keys(obj: &str, limit: usize) -> Vec<&str> {
     let mut names: Vec<&str> = Vec.new();
     let start = space(obj, 0);
     if byte(obj, start) != 123 { return names; }
@@ -263,6 +263,7 @@ pub fn keys(obj: &str) -> Vec<&str> {
         let end = string_end(obj, i);
         if end == 0 { return names; }
         names.push(unquote(slice(obj, i, end)));
+        if names.len() > limit { return names; }
         i = space(obj, end);
         if byte(obj, i) != 58 { return names; }
         let stop = value_end(obj, space(obj, i + 1), 0);
@@ -275,3 +276,23 @@ pub fn keys(obj: &str) -> Vec<&str> {
 }
 
 pub fn is_object(s: &str) -> bool { byte(s, space(s, 0)) == 123 }
+
+pub fn keys(obj: &str) -> Vec<&str> { bounded_keys(obj, str_len(obj) as usize) }
+
+// Renderer messages have a small, flat envelope. Check escaped keys after
+// decoding so all workers agree on the meaning of identity and consent fields.
+pub fn request(obj: &str) -> bool {
+    if !is_object(obj) || !valid(obj) { return false; }
+    let names = bounded_keys(obj, 32);
+    if names.len() > 32 { return false; }
+    let mut i: usize = 0;
+    while i < names.len() {
+        let mut j: usize = 0;
+        while j < i {
+            if str_eq(names[i], names[j]) { return false; }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}

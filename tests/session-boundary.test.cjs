@@ -10,6 +10,7 @@ test('reject malformed, oversized and non-object requests before creating sessio
   const router = path.join(env.BS_BIN, 'router')
   const bad = ['', '[]', 'null', '{broken}', '{}{}', '{"a":"\\u0000"}',
     '{"a":"\\ud800"}', '{"a":'+'['.repeat(70)+'0'+']'.repeat(70)+'}',
+    '{"trust":true,"tr\\u0075st":false}', JSON.stringify(Array.from({length:33}).reduce((v,_,i)=>({...v,[i]:i}),{})),
     Buffer.from([123,34,194,34,58,48,125]), JSON.stringify({text:'x'.repeat(8*1024*1024)})]
   for (const input of bad) {
     const proc = spawnSync(router, ['info'], {input, env, encoding:'utf8', timeout:10000})
@@ -25,6 +26,7 @@ test('project keys are window-scoped and a failed switch preserves the active ro
   assert.notEqual(a.info.key, b.info.key)
   a.denied('read', {key:b.info.key, path:'hello.txt'})
   a.denied('open', {root:path.join(a.dir, 'Nonexistent project')})
+  a.denied("create", {name:123, root:path.join(a.dir,"Bad"), package:"org.bad"})
   assert.deepEqual(a.call('info'), a.info)
   a.denied('open', {root:'/'})
   for (const op of ['env','work','resolve','build','close','../builder']) a.denied(op, {})
