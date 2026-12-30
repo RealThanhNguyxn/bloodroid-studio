@@ -55,7 +55,7 @@ const editor = createEditor($('editor'), {
     current.text = text
     drawTabs()
     scheduleAnalysis(current)
-    status('Unsaved changes')
+    status(modified().length?'Unsaved changes':'Saved')
     if (current.path.endsWith('.xml')) preview()
   },
   onCursor(line,column) {
@@ -72,6 +72,7 @@ function scheduleAnalysis(file) {
 }
 async function analyze(file) {
   const {text,path} = file
+  if (tabs.get(path) !== file) return
   const info = await api('analyze',{path,text})
   if (tabs.get(path) !== file || file.text !== text) return
   file.info = info
@@ -171,11 +172,22 @@ function blank() {
   $('empty').hidden = false
   $('crumbs').textContent = $('language').textContent = ''
 }
+// Queue overlapping save requests so the next snapshot uses the revision
+// returned by the previous write. Keep rejections visible to each caller.
+let saves = Promise.resolve()
 async function saveAll(files = modified()) {
+  const key = project.key
+  const task = saves.then(() => saveBatch(key,files))
+  saves = task.catch(() => {})
+  return task
+}
+async function saveBatch(key,files) {
+  if (key !== project.key) return
   for (const file of files.filter(Boolean)) {
-    if (!dirty(file)) continue
+    if (tabs.get(file.path) !== file || !dirty(file)) continue
     const {path,text,revision,eol} = file
-    const saved = await api('save',{path,text:text.replaceAll('\n',eol),revision})
+    const saved = await api('save',{path,revision,text:text.replaceAll('\n',eol)})
+    if (key !== project.key) return
     file.revision = saved.revision
     file.saved = text
     resources.set(path,text)
@@ -387,6 +399,8 @@ $('saveAll').onclick = () => saveAll()
 $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
 async function loadProject(info) {
   ++generation
+  ++scan
+  clearTimeout(analysisTimer)
   clearInterval(debugTimer)
   endScreen()
   project = info
@@ -410,9 +424,11 @@ async function loadProject(info) {
   showSide('Project')
   showPreview(!!layouts().length && innerWidth > 950)
   await refresh()
+  if (project.key !== info.key) return
   const main = project.files.find(p=>/MainActivity\.(java|kt)$/.test(p))
   const first = layout || main || project.files.find(p=>/\.(java|kt|xml)$/.test(p)) || project.files[0]
   if (main && main !== first) await openFile(main)
+  if (project.key !== info.key) return
   if (first) await openFile(first)
   status('Ready')
 }
@@ -601,7 +617,9 @@ async function execute(action,avd) {
     return warn('Select a connected device first.')
   }
   if (mac && build) {
+    const key = project.key
     const tools = await api('tools')
+    if (key !== project.key) return
     const kotlin = project.files.some(p => p.endsWith('.kt'))
     if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) {
       return setup.open(kotlin ? 'kotlin' : 'java')
