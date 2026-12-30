@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">{name}</string>
+    <string name="heading">Focus timer</string>
+    <string name="caption">One task at a time.</string>
+    <string name="start">Start session</string>
+    <string name="reset">Reset timer</string>
+</resources>
