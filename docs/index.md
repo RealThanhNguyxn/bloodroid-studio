@@ -1,27 +1,60 @@
-# Android resource navigation and lint
+# Editor analysis, project search and Android resources
 
-Run `./build.sh` in the integrated Studio checkout. To build this component
-alone with the same upstream Blood checkout, use the following commands
-from the repository root.
+The router launches `build/analysis` once per request. All three operations
+run in Blood. The worker reads one UTF-8 JSON object on stdin and writes
+one JSON response on stdout. It needs no Android SDK and does not run
+project code. The router supplies the absolute project root in `BS_PROJECT`
+and the private window session directory in `BS_SESSION`.
+
+## Build and verify
+
+Use `./build.sh` in the integrated checkout. To rebuild only the worker
+on Linux x86-64, use the project's pinned upstream Blood checkout.
 
 ```sh
-BLOOD_ROOT=/path/to/blood ./build_index.sh
-python3 -m unittest discover -s tests -p test_android_index.py -v
-wc -c build/android_index
+export BLOOD_ROOT=/path/to/blood
+mkdir -p build
+perf/native.sh "$BLOOD_ROOT" native/analysis.blood build/analysis
+node --test native/analysis.test.cjs
+wc -c build/analysis
+RUNS=31 node perf/bench.cjs build/analysis
 ```
 
-The pinned bootstrap is for Linux x86-64. Studio ships the executable at
-`build/android_index`. Indexing needs Python 3's standard library and the
-executable. It runs locally without invoking Gradle, adb, or project code.
+After building all workers, run `node --test tests/native-index.test.cjs`
+to exercise the editor session through the router.
 
-## Host interface
+## Operations
 
-Call `android_index.analyze_project(root: Path)` from a background host
-thread on project open, refresh and save. Results describe saved files.
-Both lists use project-relative paths with forward slashes and 1-based lines
-and UTF-16 columns. A declaration points at its name. A file resource
-points at line 1, column 1. Binary resources participate in resolution,
-so check that the editor can open the path before navigating.
+| Argument | Request fields | Result |
+| --- | --- | --- |
+| `analyze` | `path`, `text` | `tokens`, `diagnostics`, `symbols` for the current buffer |
+| `search` | `query`, `edits` mapping relative paths to unsaved text | `hits`, `skipped` |
+| `index` | none | `symbols`, `diagnostics` across saved project files |
+
+A failed request returns an `error` string. Paths use forward slashes and
+are relative to the project root. Lines and columns start at 1. Columns
+and search lengths count UTF-16 code units. Token ranges use zero-based
+UTF-16 offsets with an exclusive end, matching JavaScript string slicing.
+
+`analyze` accepts up to 512 KiB. It highlights Java, Kotlin and XML,
+extracts up to 500 symbols and reports lexical errors such as unmatched
+delimiters and unterminated strings or comments. It caps lexical diagnostics
+at 100. XML also receives a structural check for tag nesting, attributes,
+comments, CDATA, entities and supported encodings. The first structural
+error leaves partial navigation results available. The checker rejects DTDs
+and does not load external entities. It does not validate namespaces or
+schemas or implement the full XML specification.
+
+`search` finds non-overlapping, single-line literal matches. ASCII letters
+ignore case and other characters match exactly. An unsaved buffer, even an
+empty one, overrides the file on disk for a discovered workspace path.
+The worker scans up to 8 MiB and returns up to 200 hits with line previews
+of at most 200 Unicode characters. It counts files that could not be read
+or exceeded the byte budget in `skipped`.
+
+## Android resource navigation and lint
+
+An example `index` response follows.
 
 ```json
 {
@@ -34,49 +67,56 @@ so check that the editor can open the path before navigating.
 }
 ```
 
-Blood scans resource filenames, named values, typed items, arrays, styles,
-custom view attributes, generated styleable fields and `@+id` declarations.
-It resolves local XML `@type/name` and `?attr/name` references and unqualified
-Java and Kotlin `R.type.name` expressions. A native hash table indexes all
-definitions before checking references. Duplicate checks use the containing
-directory, so different resource configurations and source sets can coexist.
-IDs may be reused across layouts. The scanner also reports incomplete
-references and invalid resource names. Python checks XML well-formedness
-with Expat while preserving partial navigation results.
+A declaration points to its name. A file resource points to line 1,
+column 1. Binary and raw resources participate by filename alone. Check
+whether the editor can open the file before navigating.
+
+The scanner recognizes resource filenames, named values, typed items, arrays,
+styles, custom view attributes, generated styleable fields and `@+id`
+declarations. A hash table collects definitions before checking XML
+`@type/name` and `?attr/name` references and unqualified Java and Kotlin
+`R.type.name` expressions. Duplicate checks use the containing directory,
+so different resource configurations and source sets can coexist.
+IDs may be reused across layouts. Invalid names, incomplete references,
+malformed XML, sources over 512 KiB, invalid UTF-8 and embedded NULs
+produce diagnostics.
 
 The index treats the project as a single resource namespace. Gradle variants,
 dependencies, generated resources and package-qualified names are outside
-its scope. A dependency can supply a name the index reports as unresolved.
-Kotlin string templates, import aliases and data binding expressions are
-not evaluated. Use the Android build for authoritative validation.
+its scope. A dependency can supply a name reported as unresolved. Kotlin
+string templates, import aliases and data binding expressions are not
+evaluated. Use the Android build for authoritative validation.
 
 ## Incremental work
 
-The host caches one project's file stamps, extracted records and result
-in memory. It skips symlinks, hidden directories and common output trees.
-Each request compares inode, change time, modification time and size.
-Only changed text files are read. Binary and raw resources use filenames
-alone. Files over 512 KiB, invalid UTF-8, embedded NULs and XML document
-type declarations produce diagnostics. Scans are batched by source bytes
-and file count. An unchanged request launches no native process. When
-records change or a file disappears, Blood relinks compact records across
-the project without rescanning the other sources.
+The worker uses the workspace file traversal, which skips symlinks and common
+output directories. Both project operations enforce a 10,000-file limit.
+Each index request compares the project root, ordered paths and source file
+stamps with a snapshot in `BS_SESSION/analysis-v1`. Stamps include file
+identity, size, modification time and change time. An unchanged manifest
+allows reuse of the entire JSON response.
+
+After a save, only changed sources need rescanning. The worker relinks cached
+declarations and references so a change in one file updates diagnostics in
+other files. Adding or removing files can also trigger rescans of entries
+whose traversal positions shifted. The snapshot contains the manifest,
+extracted records and result, with no source buffers. The worker writes it
+atomically when it fits within 16 MiB. A missing cache triggers a full scan.
 
 ## Local measurements
 
-On Linux x86-64 with Blood `3ceccbd2`, the integrated LLVM 18 build was
-55,936 bytes. The bootstrap release build was 203,728 bytes. Both passed
-the same ten tests. Run `python3 perf/bench.py --index build/android_index`
-in the integrated checkout to measure native scan and link requests.
+The optimized Linux x86-64 executable was 215,800 bytes for all three
+operations combined. A 512 KiB plain document used about 2.2 MiB peak RSS.
+These are local measurements from a busy shared build host.
 
-Median wall times below cover nine calls per case, including Python,
-filesystem traversal and process startup. The generated project contained
-500 Java files, 500 layouts and one values file with 500 strings
-(521,754 bytes, 1,500 symbols). The filesystem cache was warm. Cold means
-clearing only the project index. The reference edit changed one Java lookup.
-The values edit inserted a leading newline, shifting all 500 declarations.
+With the benchmark command above, the median of 31 runs included process
+launch, JSON input and output, and exit. The project had 128 layouts and
+one Java file. The cold case cleared the session cache before each run.
 
-| Build | Cold | Unchanged | Reference edit | Values edit |
-| --- | ---: | ---: | ---: | ---: |
-| Integrated | 75.47 ms | 3.73 ms | 11.78 ms | 20.69 ms |
-| Bootstrap release | 246.98 ms | 3.67 ms | 41.55 ms | 83.76 ms |
+| Operation | Median |
+| --- | ---: |
+| Analyze Java with 128 methods | 8.20 ms |
+| Analyze XML with 96 text views | 7.19 ms |
+| Search for a class name | 18.03 ms |
+| Index from scratch | 43.78 ms |
+| Index unchanged files | 18.21 ms |
