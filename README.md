@@ -47,7 +47,7 @@ Pass a project to `npm start -- /absolute/path/to/project` to skip the welcome s
 2. **Devices → Start virtual device** offers [image setup](guest/IMAGE.md) if needed. Start it after setup and wait for **Android 9 · Studio** in the toolbar. Software emulation can take several minutes to boot and install the first APK. You can also authorize a USB device or start an existing Android Virtual Device and refresh. **Run** or F5 builds, installs with replacement and launches the activity. Choose **View screen** for periodic screenshots, taps, Back, Home and Wake. **Logcat** reads logs for the running app. **Stop** stops that app. **Stop virtual device** discards the entire guest session.
 3. **Debug** builds, deploys and attaches JDB through ADB port forwarding. Place the cursor on a Java statement and choose **Breakpoint here**, then trigger the code on the device. Use **where**, **locals**, **next**, **step** and **cont**. Use **exit** to detach. Studio tracks forwards it created and leaves preexisting forwards alone. See [device setup](docs/devices.md).
 
-![Java symbols and a successful build in packaged Electron](docs/debug-build.png)
+![Orbit running on Android 9 inside Studio’s device panel](docs/device-panel.png)
 
 ## Implementation and limits
 
