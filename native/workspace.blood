@@ -52,6 +52,82 @@ fn read(root: &str, path: &str) -> &str {
     json.cat("{\"text\":",json.quote(text),json.cat(",\"revision\":",json.quote(digest),"}"))
 }
 
+bridge "C" Save {
+    fn fchdir(fd: i32) -> i32;
+    fn fchmod(fd: i32, mode: i32) -> i32;
+    fn flock(fd: i32, flags: i32) -> i32;
+    fn fsync(fd: i32) -> i32;
+    fn linkat(dir: i32, tmp: *const u8, dest: i32, name: *const u8, flags: i32) -> i32;
+    fn renameat(dir: i32, tmp: *const u8, dest: i32, name: *const u8) -> i32;
+    fn unlinkat(dir: i32, name: *const u8, flags: i32) -> i32;
+}
+
+fn stale(path: &str) -> &str {
+    json.error(str_concat(path," changed on disk. Copy edits before reloading."))
+}
+
+fn publish(dir: i32, root: &str, path: &str, data: &str, digest: &str, expected: &str) -> &str {
+    let name = files.basename(path);
+    let create = str_len(expected) == 0;
+    // Serialize the compare-and-replace step across independent Studio windows.
+    if Save.flock(dir,6) != 0 { return json.error("Another save is in progress. Retry."); }
+    let mut permissions: i32 = 384;
+    let mut stamp = "";
+    if !create {
+        stamp = files.stamp(root,path);
+        if str_len(stamp) == 0 { return stale(path); }
+        let fd = files.open_source(dir,name);
+        if fd < 0 { return stale(path); }
+        let old = files.read_source(fd);
+        let mode = files.mode(fd);
+        sys.close(fd);
+        if mode < 0 || files.failed(old) || !str_eq(revision(old),expected) { return stale(path); }
+        permissions = mode & 511;
+    }
+    // mkstemp has no *at variant. This one-shot worker changes to the pinned
+    // parent only after all digest subprocesses have exited.
+    if Save.fchdir(dir) != 0 { return json.error("Cannot access project folder"); }
+    let pattern = @unsafe { (sys.c(".bloodroid-XXXXXX") as usize) as *mut u8 };
+    let fd = sys.mkstemp(pattern);
+    if fd < 0 { return json.error("Cannot create temporary file"); }
+    let tmp = pattern as *const u8;
+    let dest = sys.c(name);
+    let written = sys.write_fd(fd,data) && Save.fchmod(fd,permissions) == 0 && Save.fsync(fd) == 0;
+    let mut error = "";
+    if sys.close(fd) != 0 || !written {
+        error = json.error("Could not write file");
+    } else if create {
+        // linkat refuses to replace any existing entry, even a dangling link.
+        if Save.linkat(dir,tmp,dir,dest,0) != 0 { error = json.error("File already exists or cannot be created"); }
+    } else if !str_eq(stamp,files.stamp(root,path)) {
+        error = stale(path);
+    } else if Save.renameat(dir,tmp,dir,dest) != 0 {
+        error = json.error("Could not replace file");
+    }
+    Save.unlinkat(dir,tmp,0);
+    if str_len(error) > 0 { return error; }
+    json.cat("{\"revision\":",json.quote(digest),"}")
+}
+
+fn save(root: &str, path: &str, req: &str) -> &str {
+    let field = json.field(req,"text");
+    let data = json.unquote(field);
+    if !field.starts_with("\"") || str_len(data) > 524288 || files.failed(files.checked(data)) {
+        return json.error("Save a UTF-8 source file up to 512 KiB");
+    }
+    let token = json.field(req,"revision");
+    let create = str_len(token) == 0 || str_eq(token,"null");
+    let expected = if create { "" } else { json.unquote(token) };
+    if !create && (!token.starts_with("\"") || str_len(expected) != 64) { return stale(path); }
+    let digest = revision(data);
+    if str_len(digest) == 0 { return json.error("Cannot determine file revision"); }
+    let dir = files.parent_fd(root,path,create);
+    if dir < 0 { return json.error("Choose a writable folder without linked paths"); }
+    let response = publish(dir,root,path,data,digest,expected);
+    sys.close(dir);
+    response
+}
+
 fn request(op: &str, req: &str) -> &str {
     if !json.valid(req) || files.failed(files.checked(req)) { return json.error("Invalid request"); }
     if str_eq(op,"open") {
@@ -64,6 +140,7 @@ fn request(op: &str, req: &str) -> &str {
     let path = json.get(req,"path");
     if !files.valid(path) { return json.error("Choose a supported source file inside the project"); }
     if str_eq(op,"read") { return read(root,path); }
+    if str_eq(op,"save") { return save(root,path,req); }
     json.error("Unknown operation")
 }
 

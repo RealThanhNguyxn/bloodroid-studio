@@ -87,11 +87,6 @@ pub fn valid(path: &str) -> bool {
 }
 
 // Linux x86-64 and the two unadorned Darwin stat ABIs.
-fn platform() -> i32 {
-    if !sys.mac() { return 0; }
-    if str_eq(sys.env("BS_ARCH"),"x64") { return 1; }
-    2
-}
 fn dir_flags(os: i32) -> i32 {
     // O_DIRECTORY | O_NOFOLLOW
     if os == 0 { return 0x30000; }
@@ -111,7 +106,7 @@ fn mode_at(dir: i32, name: &str, os: i32) -> i32 {
 pub fn mode(fd: i32) -> i32 {
     let mut buf = [0u16;128];
     if Files.fstat(fd,&mut buf as *mut u8) != 0 { return -1; }
-    buf[mode_index(platform())] as i32
+    buf[mode_index(sys.platform())] as i32
 }
 
 fn descend(fd: i32, path: &str, create: bool, os: i32) -> i32 {
@@ -143,7 +138,7 @@ fn descend(fd: i32, path: &str, create: bool, os: i32) -> i32 {
 
 pub fn root_fd(root: &str) -> i32 {
     if !root.starts_with("/") || str_len(root) < 2 || failed(checked(root)) { return -1; }
-    let os = platform();
+    let os = sys.platform();
     let slash = Files.openat(-1,sys.c("/"),dir_flags(os),0);
     descend(slash,sys.slice(root,1,str_len(root) as usize),false,os)
 }
@@ -151,10 +146,10 @@ pub fn parent_fd(root: &str, path: &str, create: bool) -> i32 {
     if !valid(path) { return -1; }
     let dir = root_fd(root);
     if !path.contains("/") { return dir; }
-    descend(dir,sys.parent(path),create,platform())
+    descend(dir,sys.parent(path),create,sys.platform())
 }
 pub fn open_source(dir: i32, name: &str) -> i32 {
-    let os = platform();
+    let os = sys.platform();
     // Avoid blocking on FIFOs even if a directory entry changes after fstatat.
     if (mode_at(dir,name,os) & 0xf000) != 0x8000 { return -1; }
     let flags: i32 = if os == 0 { 0x20800 } else { 0x104 };
@@ -185,7 +180,7 @@ pub fn read(root: &str, path: &str) -> &str {
 pub fn stamp(root: &str, path: &str) -> &str {
     let dir = parent_fd(root,path,false);
     if dir < 0 { return ""; }
-    let os = platform();
+    let os = sys.platform();
     let flags: i32 = if os == 0 { 256 } else { 32 };
     let mut buf = [0u16;128];
     let rc = Files.fstatat(dir,sys.c(basename(path)),&mut buf as *mut u8,flags);
@@ -286,7 +281,7 @@ pub fn list(root: &str, resources: bool) -> Vec<&str> {
     let mut result: Vec<&str> = Vec.new();
     let dir = root_fd(root);
     if dir >= 0 {
-        walk(dir,"",resources,platform(),&mut result);
+        walk(dir,"",resources,sys.platform(),&mut result);
         sys.close(dir);
     }
     result
