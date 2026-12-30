@@ -155,6 +155,7 @@ def _sdks():
     for var in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
         if os.environ.get(var):
             yield Path(os.environ[var]).expanduser().absolute()
+    yield Path.home() / "Library/Android/sdk"
     yield Path.home() / "Android/Sdk"
     yield Path("/usr/lib/android-sdk")
 

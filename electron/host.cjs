@@ -19,15 +19,32 @@ function localURL(value) {
   return new URL(value)
 }
 
+function hostPath(inherited, platform = process.platform) {
+  const defaults = platform === 'darwin'
+    ? ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin']
+    : ['/usr/lib/android-sdk/build-tools/debian', '/usr/lib/android-sdk/platform-tools', '/usr/sbin', '/usr/bin']
+  const paths = (inherited || '').split(path.delimiter).filter(p => path.isAbsolute(p))
+  return [...new Set([...paths, ...defaults])].join(path.delimiter)
+}
+
 function startHost(root, project, timeout = 20000) {
-  // Graphical sessions can omit sbin and the distribution's Android tools.
-  const PATH = [process.env.PATH, '/usr/lib/android-sdk/build-tools/debian',
-    '/usr/lib/android-sdk/platform-tools', '/usr/sbin', '/usr/bin'].filter(Boolean).join(path.delimiter)
+  const mac = process.platform === 'darwin' && !!process.resourcesPath
+  const resources = path.dirname(root)
+  const bundled = mac && require('node:fs').existsSync(path.join(resources, 'cacert.pem'))
+  const python = bundled ? path.join(resources,'python-'+process.arch,'bin','python3.12') : 'python3'
+  const env = {...process.env, PATH: hostPath(process.env.PATH), PYTHONDONTWRITEBYTECODE:'1'}
+  if (mac) {
+    delete env.PYTHONPATH
+    delete env.PYTHONHOME
+    env.PYTHONNOUSERSITE = '1'
+    if (bundled) env.SSL_CERT_FILE = path.join(resources, 'cacert.pem')
+    env.XDG_DATA_HOME = path.join(require('node:os').homedir(), 'Library', 'Application Support')
+  }
   const args = ['server.py', '--port', '0']
   if (project) args.push('--project', project)
-  const child = spawn('python3', args, {
+  const child = spawn(python, args, {
     cwd: root,
-    env: { ...process.env, PATH, PYTHONDONTWRITEBYTECODE: '1' },
+    env,
     stdio: ['ignore', 'pipe', 'inherit']
   })
   const lines = createInterface({ input: child.stdout })
@@ -72,4 +89,4 @@ function startHost(root, project, timeout = 20000) {
   return { ready, closed, stop }
 }
 
-module.exports = { startHost, projectPath, localURL }
+module.exports = { hostPath, startHost, projectPath, localURL }

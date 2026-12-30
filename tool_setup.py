@@ -1,6 +1,9 @@
 """Per-user Android tool discovery and setup for the Studio host."""
 
 import fcntl
+import platform
+import sys
+import tarfile
 import hashlib
 import html
 from http.client import HTTPException
@@ -22,9 +25,58 @@ def _root():
     return data / "bloodroid-studio"
 
 
+def device_sdks():
+    """ADB and the optional emulator can be installed in different SDKs."""
+    yield _root() / "android-sdk"
+    for key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        folder = Path(os.environ.get(key, "")).expanduser()
+        if folder.is_absolute():
+            yield folder
+    home = Path.home()
+    if sys.platform == "darwin":
+        yield home / "Library/Application Support/bloodroid-studio/android-sdk"
+        yield home / "Library/Android/sdk"
+    yield home / "Android/Sdk"
+
+
+def _adb_candidates():
+    """Recheck standard locations on every refresh, independent of JDK/Gradle."""
+    home = Path.home()
+    yield _root() / "platform-tools/adb"
+    if sys.platform == "darwin":
+        yield home / "Library/Application Support/bloodroid-studio/platform-tools/adb"
+    for sdk in device_sdks():
+        yield sdk / "platform-tools/adb"
+    yield home / "platform-tools/adb"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if Path(folder).is_absolute():
+            yield Path(folder) / "adb"
+    if sys.platform == "darwin":
+        for prefix in ("/opt/homebrew", "/usr/local"):
+            yield Path(prefix) / "bin/adb"
+            yield Path(prefix) / "share/android-platform-tools/adb"
+            yield Path(prefix) / "share/android-sdk/platform-tools/adb"
+            yield from sorted(Path(prefix).glob("Caskroom/android-platform-tools/*/platform-tools/adb"), reverse=True)
+
+
+def adb_path():
+    return next((str(p) for p in _adb_candidates() if p.is_file() and os.access(p, os.X_OK)), None)
+
+
+def adb_problem():
+    unavailable = next((p for p in _adb_candidates() if p.is_file()), None)
+    if unavailable:
+        return f"ADB cannot run at {unavailable}. Install Platform Tools to repair device access."
+    return "adb not found. Install Platform Tools to connect a phone."
+
+
 def _jdk():
     # Prefer the packaged JDK even if the desktop inherited a stale JAVA_HOME.
     candidates = [Path("/usr/lib/jvm/java-17-openjdk-amd64")]
+    if sys.platform == "darwin":
+        candidates = [_root() / "jdk-17/Contents/Home",
+                      Path("/Applications/Android Studio.app/Contents/jbr/Contents/Home")]
+        candidates.extend(Path("/Library/Java/JavaVirtualMachines").glob("*/Contents/Home"))
     if os.environ.get("JAVA_HOME"):
         candidates.append(Path(os.environ["JAVA_HOME"]))
     javac = shutil.which("javac")
@@ -85,9 +137,26 @@ def _environment(sdk, jdk):
 
 
 def configure():
-    """Call on startup and after setup. Leave direct Java tooling alone otherwise."""
+    """Expose available tools to the host without changing the login environment."""
+    # Finder launches do not inherit terminal paths. Resolve standalone
+    # JDKs and adb as well as installations managed by Studio.
+    if sys.platform != "darwin":
+        if gradle_path():
+            os.environ.update(_environment(_sdk(), _jdk()))
+        return
+    jdk = _jdk()
+    sdk = _sdk()
+    if jdk:
+        os.environ.update(JAVA_HOME=str(jdk))
+    if not sdk:
+        import android_build
+        sdk = next((s for s in android_build._sdks() if shutil.which(s / "platform-tools/adb")), None)
+    if sdk:
+        os.environ.update(ANDROID_HOME=str(sdk), ANDROID_SDK_ROOT=str(sdk))
+    paths = ([str(jdk / "bin")] if jdk else []) + ([str(sdk / "platform-tools")] if sdk else [])
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys(paths + os.environ.get("PATH",os.defpath).split(os.pathsep)))
     if gradle_path():
-        os.environ.update(_environment(_sdk(), _jdk()))
+        os.environ.update(_environment(_sdk(), jdk))
 
 
 def status():
@@ -103,14 +172,15 @@ def status():
         platform = android_build._platform()
     except RuntimeError:
         platform = None
-    java = bool(platform and all(shutil.which(name) for name in ("java", "javac", "keytool"))
+    java = bool((sys.platform != "darwin" or _jdk()) and platform
+                and all(shutil.which(name) for name in ("java", "javac", "keytool"))
                 and all(android_build._tool(name) for name in ("aapt", "apksigner", "zipalign"))
                 and any(android_build._tool(name) for name in ("d8", "dx", "dalvik-exchange")))
-    adb = shutil.which("adb") or any(shutil.which(sdk / "platform-tools/adb")
-                                    for sdk in android_build._sdks())
+    adb = adb_path()
     sdk = _sdk()
     gradle = bool(gradle_path())
-    details = [f"Java platform: {platform or 'missing'}",
+    details = [f"ADB: {adb or adb_problem()}",
+               f"Java platform: {platform or 'missing'}",
                f"Android SDK 35: {sdk or 'setup needed'}",
                "Gradle 8.9 + Android plugin 8.7.3: " + ("ready" if gradle else "setup needed")]
     return dict(java=java, kotlin=bool(kotlin), gradle=gradle, adb=bool(adb), details="\n".join(details))
@@ -126,6 +196,63 @@ _GRADLE = ("https://services.gradle.org/distributions/gradle-8.9-bin.zip", 13611
            "d725d707bfabd4dfdc958c624003b3c80accc03f7037b5122c4b1d0ef15cecab")
 _CLI = (_REPO + "commandlinetools-linux-13114758_latest.zip", 164760899,
         "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee")
+if sys.platform == "darwin":
+    _CLI = (_REPO + "commandlinetools-mac-13114758_latest.zip", 143250852,
+            "5673201e6f3869f418eeed3b5cb6c4be7401502bd0aae1b12a29d164d647a54e")
+
+
+# Google stable r37.0.3 sizes from repository2-3.xml, SHA-256 from the
+# Homebrew android-platform-tools cask. Never execute a floating latest URL.
+_PLATFORM_TOOLS = {
+    "darwin": (_REPO + "platform-tools_r37.0.3-darwin.zip", 16597626,
+               "df21339b9371fef9b19264404338dc686f59a88a1dce634b963da344909001d6"),
+    "linux": (_REPO + "platform-tools_r37.0.3-linux.zip", 9571024,
+              "214548146cadb2ca3508143d8a1d4be4c59de5bb837253e3ede89ed74cf450d1"),
+}
+_PLATFORM_PAGE = "https://developer.android.com/tools/releases/platform-tools?hl=en"
+_PLATFORM_TERMS = "3e871d81666405886a98eed9c2c6bc5f51b69f4bfd43876f8806428f018fb60e"
+
+
+def platform_terms():
+    page = _metadata(_PLATFORM_PAGE)
+    host = "darwin" if sys.platform == "darwin" else "linux"
+    section = page.partition(f'platform-tools-latest-{host}.zip')
+    body = section[0].rpartition('<div class="dialog-content-stretch sdk-terms">')[2].partition("</div>")[0]
+    terms = html.unescape(re.sub("<[^>]+>", "", body)).strip()
+    if not section[1] or hashlib.sha256(terms.encode()).hexdigest() != _PLATFORM_TERMS:
+        raise RuntimeError("Platform Tools terms could not be verified. Check for a Studio update.")
+    return f"Android SDK Platform Tools\n{_PLATFORM_PAGE}\n\n{terms}"
+
+
+def _install_adb(stage):
+    spec = _PLATFORM_TOOLS.get(sys.platform)
+    if not spec:
+        raise RuntimeError("No Platform Tools download for this operating system.")
+    # Reverify exactly the text that the host displayed for this component.
+    platform_terms()
+    archive = stage / "platform-tools.zip"
+    _download(spec, archive)
+    with ZipFile(archive) as bundle:
+        for name in bundle.namelist():
+            if not name.startswith("platform-tools/") or ".." in Path(name).parts:
+                raise RuntimeError("Invalid Platform Tools archive path")
+        bundle.extractall(stage)
+    source = stage / "platform-tools"
+    adb = source / "adb"
+    if not adb.is_file():
+        raise RuntimeError("Platform Tools download is missing adb.")
+    # zipfile does not preserve executable mode on macOS or Linux.
+    adb.chmod(0o755)
+    check = subprocess.run([adb, "version"], cwd=stage, timeout=10, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if check.returncode or "Android Debug Bridge version" not in check.stdout:
+        raise RuntimeError("ADB could not run on this computer. " + check.stdout[-512:])
+    target = _root() / "platform-tools"
+    if target.exists():
+        backup = Path(mkdtemp(prefix="previous-adb-", dir=_root())) / "platform-tools"
+        target.rename(backup)
+    source.rename(target)
+    return dict(ok=True, log=f"{check.stdout.splitlines()[0]}\nADB ready. Unlock your phone and allow USB debugging.")
 
 
 def _metadata(url):
@@ -241,12 +368,41 @@ def _install_sdk(stage, jdk, terms):
     return target
 
 
+_JDK_RELEASE = "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/"
+_TEMURIN = {
+    "arm64": (_JDK_RELEASE + "OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz", 186220273,
+              "2a88ccb044a8fb00957be93245da6357c11b55717511509d147cbcc5d93b2109"),
+    "x86_64": (_JDK_RELEASE + "OpenJDK17U-jdk_x64_mac_hotspot_17.0.21.1_2.tar.gz", 180911434,
+               "63a1469b52a8063a9f70e539f815093f3a33ef71e6f901b5f43545dbe4e72858"),
+}
+
+
+def _install_jdk(stage):
+    archive = stage / "jdk.tar.gz"
+    _download(_TEMURIN[platform.machine()], archive)
+    unpack = stage / "temurin"
+    unpack.mkdir()
+    with tarfile.open(archive, "r:gz") as tar:
+        tar.extractall(unpack, filter="data")
+    archive.unlink()
+    source, = unpack.glob("jdk-*/Contents/Home")
+    if not all(shutil.which(source / "bin" / tool) for tool in ("java", "javac", "keytool", "jdb")):
+        raise RuntimeError("Incomplete JDK download")
+    target = _root() / "jdk-17"
+    if target.exists():
+        raise RuntimeError("Incomplete existing JDK in " + str(target))
+    source.parents[1].rename(target)
+    return target / "Contents/Home"
+
+
 def _install_gradle(stage):
-    jdk = _jdk()
-    if not jdk:
-        raise RuntimeError("Missing compatible JDK. Repair the Bloodroid Studio installation.")
     print("Verifying Android SDK terms…", flush=True)
     _, terms = _agreements()
+    jdk = _jdk()
+    if not jdk and sys.platform == "darwin":
+        jdk = _install_jdk(stage)
+    if not jdk:
+        raise RuntimeError("Missing compatible JDK. Repair the Bloodroid Studio installation.")
     sdk = _sdk() or _install_sdk(stage, jdk, terms)
     gradle = _distribution(_GRADLE, stage, "gradle-8.9", _root() / "gradle-8.9", "gradle")
     env = dict(os.environ, **_environment(sdk, jdk))
@@ -267,10 +423,10 @@ def install(component, accept_license=False):
         if component == "kotlin":
             import kotlin_tools
             return kotlin_tools.install()
-        if component != "gradle":
+        if component not in ("adb", "gradle"):
             return dict(ok=False, log="Unknown tool setup component.")
         if accept_license is not True:
-            return dict(ok=False, log="Review and accept both Android SDK agreements before setup.")
+            return dict(ok=False, log="Review and accept the Android SDK terms before setup.")
         root = _root()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (root / ".sdk.lock").open("a") as lock:
@@ -283,11 +439,13 @@ def install(component, accept_license=False):
                 if item.is_dir() and not item.is_symlink():
                     shutil.rmtree(item)
             with TemporaryDirectory(prefix=".sdk-stage-", dir=root) as stage:
+                if component == "adb":
+                    return _install_adb(Path(stage))
                 _install_gradle(Path(stage))
             if not gradle_path():
                 raise RuntimeError("Incomplete Gradle installation. Retry setup.")
         configure()
         return dict(ok=True, log="Android SDK 35 and Gradle 8.9 are ready.")
     except (OSError, ValueError, RuntimeError, ImportError, ET.ParseError, HTTPException,
-            BadZipFile, subprocess.TimeoutExpired) as error:
+            BadZipFile, tarfile.TarError, subprocess.TimeoutExpired) as error:
         return dict(ok=False, log=f"Tool setup failed. {error}")

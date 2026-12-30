@@ -4,13 +4,31 @@ The Ubuntu package supplies ADB and QEMU. Use **Devices → Start virtual device
 
 Choose **View screen** from Devices or Build for the selected target. Studio refreshes the screenshot about once per second plus capture time. Click the image to tap. Back, Home and Wake send Android key events. Close the panel to end capture. No screenshots are written to disk by this feature. Use **Stop virtual device** to discard guest changes. Use disposable data on a trusted computer because other local processes can reach the loopback device port.
 
+## Connect a phone over USB
+
+1. Connect an unlocked phone with a USB data cable. Enable **USB debugging** in Developer options.
+2. Open **Devices**. Studio scans every few seconds while this panel is visible. Click **Refresh devices** for an immediate scan. If Studio cannot find ADB, click **Install Platform Tools**. You can also use **Studio setup → Android Platform Tools**.
+3. Click **Fetch terms** to review [Google’s Platform Tools terms](https://developer.android.com/tools/releases/platform-tools). If you agree, check the box and confirm. Studio downloads the pinned 37.0.3 archive from Google, verifies its size and SHA-256, restores execute permission on ADB and runs `adb version` before moving the tools into place.
+4. Studio refreshes after installation. On the phone, allow USB debugging only for a computer you trust. Choose the phone in the toolbar. You can inspect its screen without installing a JDK or Gradle. Building an APK still requires Android build tools.
+
+![Devices offers a standalone Platform Tools download when ADB is missing](usb-setup.png)
+
+![Review the installation scope before fetching the terms](usb-review.png)
+
+| What Devices shows | Next step |
+|---|---|
+| ADB missing | Choose **Install Platform Tools**. Switching USB modes cannot install ADB on the computer. |
+| ADB cannot run | Check the reported path or use the standalone install to replace Studio’s own copy. |
+| No phone detected | Ensure USB debugging is enabled. Try a data cable, another port, or File Transfer if the phone asks for USB mode. Wait a few seconds after reconnecting. |
+| Unauthorized | Unlock the phone and approve the debugging prompt for this computer. |
+| Offline | Reconnect the phone and toggle USB debugging. Studio rechecks offline and unauthorized phones while Devices is visible. |
+| No permissions | On Linux, check user access and Android udev rules. |
+
 ## Developer setup for external Android tools
 
-`devices.py` uses the Python standard library and the installed Android SDK.
-Set `ANDROID_HOME` to the SDK directory, or put `platform-tools/adb` and
-optionally `emulator/emulator` on `PATH`. The module checks `ANDROID_HOME`,
-then `ANDROID_SDK_ROOT`, then `PATH`. It does not install SDK packages,
-accept licenses, create virtual devices, or reset the ADB server.
+Devices and Studio setup use the same ADB lookup on each refresh. Studio checks its own standalone Platform Tools and managed SDK, then SDKs from `ANDROID_HOME` and `ANDROID_SDK_ROOT`, standard per-user SDK folders, `~/platform-tools` and absolute entries in `PATH`. Finder launches also check `~/Library/Android/sdk`, Homebrew locations under `/opt/homebrew` and `/usr/local`, and the managed folder under `~/Library/Application Support/bloodroid-studio`. An ADB-only installation works without the rest of the SDK. The optional emulator is discovered separately.
+
+The Ubuntu package includes ADB. The [Mac preview](../packaging/macos/README.md) uses the same USB workflow. Screenshots show that renderer on Linux with an isolated search path. Actual USB access on macOS still needs a phone test. The private Android 9 guest described above is specific to Linux.
 
 ## Choose a target
 
@@ -20,6 +38,9 @@ emulator, select an existing AVD and start it, then refresh after boot.
 A missing model is an empty string. Only a unique serial in the `device`
 state can receive actions. Offline and unauthorized devices remain visible.
 Every action checks the current list and uses `adb -s SERIAL`.
+Studio shows serial numbers for identical models in the toolbar. When a
+selected phone disconnects, choose a target again. Studio will keep the
+selection empty even if another phone is already connected.
 
 `avds()` returns names from `emulator -list-avds`, or an empty list if
 the emulator is absent. Discovery command failures raise `RuntimeError`.
@@ -80,3 +101,11 @@ For a read-only check against your installed SDK, run
 ```sh
 python3 -B -c 'import devices; print(devices.devices(), devices.avds())'
 ```
+
+## USB workflow verification
+
+Run `python3 -m unittest discover -s tests -p test_usb.py` for isolated path, permission, download and consent checks. The optional Playwright case in `tests/test_studio.py` exercises the complete UI with a temporary executable and fixture agreement. It covers a missing installation, a disabled confirmation button, the refresh after setup, an unauthorized phone, an offline phone, a connected target and disconnection.
+
+The Mac renderer also ran under Linux Electron with the Linux Python and Blood binaries. It loaded the live Google Platform Tools agreement without accepting it. Adding a real Linux ADB binary to an incomplete managed SDK while Studio was running made the next refresh find it. Against an isolated Android-x86 guest, Studio automatically switched from offline to connected and captured Android’s boot screen. This used loopback ADB. Physical USB on macOS and Google’s Mac binaries still need native testing.
+
+![Live Android guest reached through the partial SDK and displayed by Studio](usb-transport.png)
