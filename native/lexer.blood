@@ -141,4 +141,3 @@ pub fn scan(s: &[u8], xml: bool) -> Vec<Span> {
     }
     out
 }
-

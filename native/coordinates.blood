@@ -1,0 +1,46 @@
+// All public positions are 1-based lines and UTF-16 columns, while the
+// native scanners use byte offsets. Maintain both in a single pass.
+pub struct Cursor {
+    pub byte: usize,
+    pub units: usize,
+    pub line: usize,
+    pub column: usize,
+}
+
+pub fn origin() -> Cursor {
+    Cursor { byte: 0, units: 0, line: 1, column: 1 }
+}
+
+pub fn advance(c: &mut Cursor, data: &[u8], end: usize) {
+    if end < c.byte {
+        c.byte = 0;
+        c.units = 0;
+        c.line = 1;
+        c.column = 1;
+    }
+    let mut i = c.byte;
+    let mut units = c.units;
+    let mut line = c.line;
+    let mut column = c.column;
+    while i < end {
+        let b = data[i];
+        if b < 128 || b >= 192 {
+            let width: usize = if b >= 240 { 2 } else { 1 };
+            units += width;
+            column += width;
+            if b == 10 { line += 1; column = 1; }
+        }
+        i += 1;
+    }
+    c.byte = i;
+    c.units = units;
+    c.line = line;
+    c.column = column;
+}
+
+pub fn position(out: &mut String, c: &Cursor) {
+    out.push_str("\"line\":");
+    out.push_str(int_to_string(c.line as i32));
+    out.push_str(",\"column\":");
+    out.push_str(int_to_string(c.column as i32));
+}
