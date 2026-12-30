@@ -5,7 +5,7 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 CORE = Path(__file__).resolve().parent / "build/core"
-KINDS = ("", "keyword", "type", "string", "comment", "number", "function", "attribute", "tag")
+KINDS = ("", "keyword", "type", "string", "comment", "number", "call", "attribute", "element")
 ERRORS = ("Unexpected closing delimiter", "Unclosed delimiter", "Unterminated string", "Unterminated comment")
 
 
