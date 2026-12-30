@@ -12,7 +12,7 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   const app = path.join(target, 'opt/bloodroid-studio')
   const payload = path.join(app, 'resources/app')
   const files = [
-    'setup/build.gradle', 'setup/settings.gradle', 'build/analysis', 'build/device',
+    'build/analysis', 'build/device',
     'build/guest', 'build/tools', 'build/workspace', 'build/builder', 'build/deps', 'build/router',
     'build/runner', 'build/provision', 'build/image',
     'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js', 'web/editor.js',
@@ -39,7 +39,7 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   for (const file of ['resources/default_app.asar', 'locales/de.pak', 'electron']) {
     assert.ok(!fs.existsSync(path.join(app, file)), file)
   }
-  assert.deepEqual(fs.readdirSync(payload).sort(), ['build','electron','package.json','setup','template','web'])
+  assert.deepEqual(fs.readdirSync(payload).sort(), ['build','electron','package.json','template','web'])
   assert.equal(JSON.parse(fs.readFileSync(path.join(payload, 'package.json'))).devDependencies, undefined)
   const mac = path.join(root, 'mac')
   require('../electron/package-app.cjs').stageApp(root, mac, path.join(root, 'build'), 'darwin')
@@ -56,10 +56,34 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   for (const file of files) assert.equal(fs.statSync(path.join(payload, file)).mode & 0o022, 0, file)
   fs.unlinkSync(path.join(root, 'build/router'))
   assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /router/)
-  fs.writeFileSync(path.join(root, 'build/router'), 'test', {mode: 0o755})
-  fs.unlinkSync(path.join(root, 'setup/settings.gradle'))
-  assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /settings.gradle/)
   for (const file of ['setup/cache.zip', 'build/runner_tests', 'guest/image.blood']) {
     assert.ok(!fs.existsSync(path.join(payload, file)), file)
   }
+})
+
+test('Mac packager rejects unchecked runtimes and names renderer helpers', async t => {
+  const { customize, checkArchive } = require('../packaging/macos/package.cjs')
+  const { version } = require('../package.json')
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-mac-'))
+  t.after(() => fs.rmSync(root, {recursive:true}))
+  const old = 'Electron Helper (Renderer)'
+  const folder = path.join(root, old + '.app')
+  const contents = path.join(folder, 'Contents')
+  fs.mkdirSync(path.join(contents, 'MacOS'), {recursive:true})
+  const binary = path.join(contents, 'MacOS', old)
+  fs.writeFileSync(binary, 'sample')
+  await assert.rejects(checkArchive(binary, 'arm64'), /Checksum mismatch/)
+  fs.writeFileSync(path.join(contents, 'Info.plist'), `<dict>
+    <key>CFBundleName</key><string>${old}</string>
+    <key>CFBundleIdentifier</key><string>old</string>
+    <key>ElectronAsarIntegrity</key><dict><key>default</key><dict></dict></dict>
+  </dict>`)
+  customize(folder, true)
+  const name = 'Bloodroid Studio Helper (Renderer)'
+  const result = path.join(root, name + '.app', 'Contents')
+  assert.equal(fs.readFileSync(path.join(result, 'MacOS', name), 'utf8'), 'sample')
+  const xml = fs.readFileSync(path.join(result, 'Info.plist'), 'utf8')
+  assert.match(xml, /bloodroidstudio\.helper\.renderer/)
+  assert.ok(xml.includes('<key>CFBundleVersion</key><string>' + version + '</string>'))
+  assert.doesNotMatch(xml, /Electron|old/)
 })

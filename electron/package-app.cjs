@@ -8,7 +8,6 @@ const assets = [
   main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/icon.png',
   'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js',
   'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
-  'setup/build.gradle', 'setup/settings.gradle'
 ]
 
 function stageApp(root, app, bin, platform = 'linux') {
