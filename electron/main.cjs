@@ -10,7 +10,8 @@ function fail(error) {
   if (quitting || exitCode) return
   exitCode = 1
   dialog.showErrorBox('Bloodroid Studio', error.message)
-  app.quit()
+  if (host) app.quit()
+  else app.exit(exitCode)
 }
 
 app.on('window-all-closed', () => app.quit())
@@ -70,20 +71,24 @@ function restrictWindow(win, address) {
 }
 
 async function launch() {
-  Menu.setApplicationMenu(null)
+  // With a path on the command line the Python import and file scan can
+  // overlap Chromium initialization. Only the dialog needs app readiness.
+  const ready = app.whenReady()
   const args = process.argv.slice(1)
-  const project = projectPath(args, process.defaultApp) ?? await chooseDirectory()
+  const project = projectPath(args, process.defaultApp) ?? await ready.then(() => chooseDirectory())
   if (!project) return app.quit()
 
   host = startHost(app.getAppPath(), project)
-  const address = await host.ready
+  const [address] = await Promise.all([host.ready, ready])
   if (quitting) return
   host.closed.then(fail)
+  Menu.setApplicationMenu(null)
   const win = new BrowserWindow({
     title: 'Bloodroid Studio',
+    icon: path.join(__dirname, 'icon.png'),
     width: 1360, height: 880, minWidth: 800, minHeight: 540,
     show: false,
-    backgroundColor: '#14171c',
+    backgroundColor: '#191b20',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       partition: 'bloodroid',
@@ -105,4 +110,4 @@ async function launch() {
   }
 }
 
-app.whenReady().then(launch).catch(fail)
+launch().catch(fail)

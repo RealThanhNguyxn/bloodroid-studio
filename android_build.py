@@ -10,8 +10,8 @@ import subprocess
 import time
 from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
-from zipfile import ZipFile
 from xml.sax.saxutils import escape
+from zipfile import ZipFile
 
 
 _KEYWORDS = set("""
@@ -38,6 +38,25 @@ def create_project(root: Path, name: str, package: str):
     root = Path(root)
     if root.is_symlink() or (root.exists() and (not root.is_dir() or any(root.iterdir()))):
         raise FileExistsError("Choose a new or empty project directory")
+    base = Path(__file__).resolve().parent
+    core = base / "build/core"
+    if not core.is_file():
+        raise RuntimeError("Build the native Blood core with ./build.sh before creating a project")
+    plan = subprocess.check_output([core], input=("P" + package).encode(), timeout=12)
+    # Android string quoting preserves whitespace, apostrophes and leading @ / ?.
+    label = escape(name.replace("\\", "\\\\").replace('"', '\\"'))
+    if name.startswith(("@", "?")) or "'" in name or name != " ".join(name.split()):
+        label = f'"{label}"'
+    files = []
+    for line in plan.decode().splitlines():
+        template, relative = line.split()
+        path = Path(relative.replace("{packagePath}", package.replace(".", "/")))
+        if Path(template).name != template or path.is_absolute() or ".." in path.parts:
+            raise ValueError("Invalid path in the Blood project plan")
+        text = (base / "template" / template).read_text(encoding="utf-8")
+        files.append((path, text.replace("{package}", package).replace("{name}", label)))
+    if not files:
+        raise ValueError("Empty Blood project plan")
     root.mkdir(parents=True, exist_ok=True)
 
     def write(relative, text):
@@ -75,53 +94,8 @@ android {{
     }}
 }}
 """)
-    write("app/src/main/AndroidManifest.xml", """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application
-        android:label="@string/app_name"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
-</manifest>
-""")
-    write(f"app/src/main/java/{package.replace('.', '/')}/MainActivity.java",
-          f"""package {package};
-
-import android.app.Activity;
-import android.os.Bundle;
-
-public class MainActivity extends Activity {{
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {{
-        super.onCreate(savedInstanceState);
-        setContentView(R.layout.activity_main);
-    }}
-}}
-""")
-    write("app/src/main/res/layout/activity_main.xml",
-          """<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:gravity="center"
-    android:padding="24dp">
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/app_name"
-        android:textSize="24sp" />
-</LinearLayout>
-""")
-    # Android string quoting preserves whitespace, apostrophes and leading @ / ?.
-    label = escape(name.replace("\\", "\\\\").replace('"', '\\"'))
-    write("app/src/main/res/values/strings.xml", f"""<resources>
-    <string name="app_name" formatted="false">"{label}"</string>
-</resources>
-""")
+    for relative, text in files:
+        write(relative, text)
 
 
 _LOG_LIMIT = 64 * 1024
@@ -227,12 +201,13 @@ def _debug_manifest(app, work):
     # expects it in the manifest, so stage a private copy with the missing fields.
     manifest = ET.parse(app / "src/main/AndroidManifest.xml")
     root = manifest.getroot()
-    gradle = next(app.glob("build.gradle*"), None)
+    gradle = next((app / name for name in ("build.gradle", "build.gradle.kts")
+                   if (app / name).is_file()), None)
     script = gradle.read_text(encoding="utf-8") if gradle else ""
 
     def setting(key, default):
-        match = re.search(rf"""(?m)^\s*{key}\s*=?\s*["']?([\w.]+)""", script)
-        return match[1] if match else default
+        match = re.search(rf"""(?m)^[ \t]*{key}\b[ \t]*=?[ \t]*(?:["']([^"'\n]+)["']|(\d+)\b)""", script)
+        return (match[1] or match[2]) if match else default
 
     package = root.get("package") or setting("namespace", setting("applicationId", ""))
     _validate_package(package)
@@ -245,8 +220,8 @@ def _debug_manifest(app, work):
     if sdk is None:
         sdk = ET.Element("uses-sdk")
         root.insert(0, sdk)
-    minimum = sdk.attrib.setdefault(_ANDROID + "minSdkVersion", setting("minSdk", "23"))
-    sdk.attrib.setdefault(_ANDROID + "targetSdkVersion", setting("targetSdk", "35"))
+    minimum = sdk.attrib.setdefault(_ANDROID + "minSdkVersion", setting("minSdk(?:Version)?", "23"))
+    sdk.attrib.setdefault(_ANDROID + "targetSdkVersion", setting("targetSdk(?:Version)?", "35"))
     application = root.find("application")
     if application is None:
         raise ValueError("Missing application in AndroidManifest.xml")
@@ -307,6 +282,8 @@ def _standalone(app, work, log):
     log.append("Package and align • zipalign\n")
     with ZipFile(work / "unsigned.apk", "a") as archive:
         archive.write(work / "classes.dex", "classes.dex")
+        for extra in sorted(work.glob("classes[0-9]*.dex")):
+            archive.write(extra, extra.name)
     _run([_require("zipalign"), "4", "unsigned.apk", "aligned.apk"], work)
     log.append("Debug sign • apksigner\n")
     _run([_require("apksigner"), "sign", "--ks", _debug_key(),

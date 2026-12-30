@@ -1,0 +1,25 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="vertical" android:padding="24dp">
+        <TextView android:text="Profile" android:textStyle="bold" android:textSize="26sp" />
+        <ImageView android:layout_width="84dp" android:layout_height="84dp"
+            android:layout_marginVertical="20dp" android:contentDescription="Photo" />
+        <EditText android:layout_width="match_parent" android:hint="Display name" />
+        <Switch android:layout_width="match_parent" android:layout_marginTop="12dp"
+            android:checked="true" android:text="Notifications" />
+        <CheckBox android:checked="true" android:text="Daily reminders" />
+        <RadioGroup>
+            <RadioButton android:text="Private" tools:checked="true"/>
+            <RadioButton android:text="Public" />
+        </RadioGroup>
+        <TextView android:text="Volume" android:layout_marginTop="12dp" />
+        <SeekBar android:layout_width="match_parent" android:progress="75" />
+        <ProgressBar android:layout_width="match_parent" android:layout_marginTop="16dp"
+            android:max="200" android:progress="80" />
+        <com.google.android.material.button.MaterialButton
+            android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="32dp" android:text="Save changes" android:textAllCaps="false" />
+    </LinearLayout>
+</ScrollView>

@@ -144,7 +144,7 @@ class DeviceTests(unittest.TestCase):
         for response in ("exit 1", "echo '42 43'; exit", "echo '0'; exit"):
             self.adb(response)
             for action in ("logcat", "debug"):
-                self.assertFalse(self.run_app(action=action)["ok"])
+                self.assertFalse(self.run_app(action=action, apk="")["ok"])
         self.assertEqual(self.actions(), ["-s phone shell pidof app.demo"] * 6)
 
     def test_debug_requests_new_port_for_debuggable_app_only(self):
@@ -160,11 +160,32 @@ phone tcp:6789 jdwp:142' ;;
             esac
             exit
         """)
-        result = self.run_app(action="debug")
+        result = self.run_app(action="debug", apk="")
         self.assertTrue(result["ok"], result)
         self.assertIn("jdb -attach localhost:45678", result["log"])
         self.assertIn("adb -s phone forward --remove tcp:45678", result["log"])
         self.assertEqual(len(self.actions()), 4)
+
+    def test_debug_deploys_supplied_build_before_forwarding(self):
+        self.adb("""
+            case "$*" in
+                'install -r '*) echo Success ;;
+                'shell am start -W -n app.demo/.MainActivity') echo 'Status: ok' ;;
+                'shell pidof app.demo'|jdwp) echo 42 ;;
+                'forward --list') exit 0 ;;
+                'forward --no-rebind tcp:0 jdwp:42') echo 23456 ;;
+                *) exit 1 ;;
+            esac
+            exit
+        """)
+        result = self.run_app(action="debug")
+        self.assertTrue(result["ok"], result)
+        self.assertIn("jdb -attach localhost:23456", result["log"])
+        self.assertEqual(self.actions()[:3], [
+            f"-s phone install -r {self.apk}",
+            "-s phone shell am start -W -n app.demo/.MainActivity",
+            "-s phone shell pidof app.demo",
+        ])
 
     def test_debug_reuses_existing_forward(self):
         self.adb("""
@@ -173,9 +194,9 @@ phone tcp:6789 jdwp:142' ;;
                 forward) echo 'phone tcp:5678 jdwp:42'; exit ;;
             esac
         """)
-        result = self.run_app(action="debug")
+        result = self.run_app(action="debug", apk="")
         self.assertTrue(result["ok"])
-        self.assertIn("localhost:5678", result["log"])
+        self.assertIn("jdb -attach localhost:5678", result["log"])
         self.assertNotIn("--remove", result["log"])
         self.assertEqual(self.actions()[-1], "-s phone forward --list")
 
@@ -186,7 +207,7 @@ phone tcp:6789 jdwp:142' ;;
                 jdwp) echo 142; exit ;;
             esac
         """)
-        result = self.run_app(action="debug")
+        result = self.run_app(action="debug", apk="")
         self.assertFalse(result["ok"])
         self.assertIn("debuggable", result["log"])
         self.assertEqual(self.actions()[-1], "-s phone jdwp")

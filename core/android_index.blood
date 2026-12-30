@@ -48,11 +48,19 @@ fn skip_space(s: &Vec<u8>, start: usize) -> usize {
 
 fn after(s: &Vec<u8>, start: usize, word: &str) -> usize {
     let mut i: usize = start;
+    let first: u8 = word.as_bytes()[0];
     while i < s.len() {
-        if matches(s, i, word) { return i + word.as_bytes().len(); }
+        if s[i] == first && matches(s, i, word) { return i + word.as_bytes().len(); }
         i += 1;
     }
     s.len()
+}
+
+fn next_line(s: &Vec<u8>, start: usize) -> usize {
+    let mut i: usize = start;
+    while i < s.len() && s[i] != 10 { i += 1; }
+    if i < s.len() { i += 1; }
+    i
 }
 
 fn ident(c: i32) -> bool {
@@ -73,6 +81,19 @@ fn emit(s: &Vec<u8>, start: usize, end: usize) {
     }
 }
 
+fn problem(pos: usize, message: &str) {
+    number(pos);
+    libc.putchar(32);
+    libc.putchar(33);
+    let bytes = message.as_bytes();
+    let mut i: usize = 0;
+    while i < bytes.len() {
+        libc.putchar(bytes[i] as i32);
+        i += 1;
+    }
+    libc.putchar(10);
+}
+
 fn resource(s: &Vec<u8>, marker: i32, pos: usize, kind: usize, name: usize, end: usize) {
     let mut k: usize = kind;
     while ident(at(s, k)) { k += 1; }
@@ -90,9 +111,10 @@ fn resource(s: &Vec<u8>, marker: i32, pos: usize, kind: usize, name: usize, end:
 }
 
 // Find name and type in any attribute order, respecting quotes.
-fn value_tag(s: &Vec<u8>, tag: usize) -> usize {
+fn value_tag(s: &Vec<u8>, tag: usize) {
     let mut kind: usize = tag;
     let mut name: usize = s.len();
+    let mut invalid: bool = false;
     let mut i: usize = name_end(s, tag);
     while i < s.len() && s[i] != 62 && s[i] != 60 {
         let attr: usize = i;
@@ -108,16 +130,26 @@ fn value_tag(s: &Vec<u8>, tag: usize) -> usize {
         let start: usize = i;
         while i < s.len() && at(s, i) != quote && s[i] != 60 { i += 1; }
         if i == s.len() || s[i] == 60 { break; }
-        if end == attr + 4 && name_end(s, start) == i {
-            if matches(s, attr, "name") { name = start; }
-            if matches(s, attr, "type") { kind = start; }
+        if end == attr + 4 && matches(s, attr, "name") {
+            name = start;
+            invalid = start == i || name_end(s, start) != i;
+        }
+        if end == attr + 4 && matches(s, attr, "type") && word_end(s, start) == i {
+            kind = start;
         }
         i += 1;
     }
-    if name < s.len() && !matches(s, kind, "item") && !matches(s, tag, "public") {
+    // Nested style items refer to attributes, not declarations.
+    if matches(s, kind, "item") || matches(s, tag, "public") || matches(s, tag, "resources") { return; }
+    if name == s.len() {
+        if matches(s, tag, "string") || matches(s, tag, "color") || matches(s, tag, "dimen") || kind != tag {
+            problem(tag, "Missing resource name");
+        }
+    } else if invalid {
+        if !matches(s, name, "android:") { problem(name, "Invalid resource name"); }
+    } else {
         resource(s, 64, name, kind, name, name_end(s, name));
     }
-    i
 }
 
 fn word_end(s: &Vec<u8>, start: usize) -> usize {
@@ -135,7 +167,8 @@ fn xml_reference(s: &Vec<u8>, pos: usize) -> usize {
     if at(s, slash) != 47 { return slash; }
     let name: usize = slash + 1;
     let end: usize = name_end(s, name);
-    if declare { resource(s, 64, name, kind, name, end); }
+    if name == end || kind == slash { problem(pos, "Incomplete resource reference"); }
+    else if declare { resource(s, 64, name, kind, name, end); }
     else { resource(s, 63, pos, kind, name, end); }
     end
 }
@@ -143,15 +176,15 @@ fn xml_reference(s: &Vec<u8>, pos: usize) -> usize {
 fn xml(s: &Vec<u8>, values: bool) {
     let mut i: usize = 0;
     while i < s.len() {
-        if matches(s, i, "<!--") { i = after(s, i + 4, "-->"); }
-        else if matches(s, i, "<![CDATA[") { i = after(s, i + 9, "]]>"); }
-        else if matches(s, i, "<?") { i = after(s, i + 2, "?>"); }
+        if s[i] == 60 && at(s, i + 1) == 33 && matches(s, i, "<!--") { i = after(s, i + 4, "-->"); }
+        else if s[i] == 60 && at(s, i + 1) == 33 && matches(s, i, "<![CDATA[") { i = after(s, i + 9, "]]>"); }
+        else if s[i] == 60 && at(s, i + 1) == 63 { i = after(s, i + 2, "?>"); }
         else if values && s[i] == 60 && ident(at(s, i + 1)) {
             value_tag(s, i + 1);
             i += 1;
         } else if s[i] == 34 || s[i] == 39 || s[i] == 62 {
             i = skip_space(s, i + 1);
-            if at(s, i) == 64 || matches(s, i, "?attr/") { i = xml_reference(s, i); }
+            if at(s, i) == 64 || (at(s, i) == 63 && matches(s, i, "?attr/")) { i = xml_reference(s, i); }
         } else { i += 1; }
     }
 }
@@ -166,7 +199,8 @@ fn code_reference(s: &Vec<u8>, pos: usize) -> usize {
     if at(s, next) != 46 { return pos + 1; }
     let name: usize = skip_space(s, next + 1);
     let end: usize = word_end(s, name);
-    resource(s, 63, pos, kind, name, end);
+    if end == name || !ident(at(s, kind)) { problem(pos, "Incomplete R reference"); }
+    else { resource(s, 63, pos, kind, name, end); }
     end
 }
 
@@ -176,9 +210,9 @@ fn code(s: &Vec<u8>) {
     while i < s.len() {
         let c: i32 = at(s, i);
         if c <= 32 { i += 1; continue; }
-        if matches(s, i, "//") { i = after(s, i + 2, "\n"); continue; }
-        if matches(s, i, "/*") { i = after(s, i + 2, "*/"); continue; }
-        if matches(s, i, "\"\"\"") { i = after(s, i + 3, "\"\"\""); }
+        if c == 47 && at(s, i + 1) == 47 { i = next_line(s, i + 2); continue; }
+        if c == 47 && at(s, i + 1) == 42 { i = after(s, i + 2, "*/"); continue; }
+        if c == 34 && matches(s, i, "\"\"\"") { i = after(s, i + 3, "\"\"\""); }
         else if c == 34 || c == 39 {
             i += 1;
             while i < s.len() && s[i] != 10 {
@@ -209,8 +243,12 @@ fn scan(path: &Vec<u8>, source: &Vec<u8>) {
     let values: bool = in_res && matches(path, dir, "values");
     if in_res && !values {
         let mut end: usize = file;
-        while ident(at(path, end)) { end += 1; }
-        resource(path, 64, 0, dir, file, end);
+        while ident(at(path, end)) && !(path[end] >= 65 && path[end] <= 90) { end += 1; }
+        if end == file || (end < path.len() && path[end] != 46) {
+            problem(0, "Invalid Android resource filename: use lowercase letters, digits and underscores");
+        } else {
+            resource(path, 64, 0, dir, file, end);
+        }
     }
     if ends(path, ".java") || ends(path, ".kt") { code(source); }
     else if ends(path, ".xml") && !(in_res && matches(path, dir, "raw")) { xml(source, values); }
@@ -274,13 +312,13 @@ fn link(s: &Vec<u8>) {
             let key: usize = slot(s, &table, start, i);
             table[key] = start;
         }
-        i = after(s, i, "\n");
+        i = next_line(s, i);
     }
 
     // One status byte per record. Android permits reuse of @+id names.
     i = 0;
     while i < s.len() {
-        let end: usize = after(s, i, "\n");
+        let end: usize = next_line(s, i);
         let mut status: i32 = 46;
         if s[i] == 63 {
             let key: usize = slot(s, &table, i + 1, end - 1);

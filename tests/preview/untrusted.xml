@@ -1,0 +1,13 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <script xmlns="http://www.w3.org/1999/xhtml">window.compromised=true</script>
+    <img xmlns="http://www.w3.org/1999/xhtml" src="https://example.invalid/track"
+        onerror="window.compromised=true"/>
+    <svg xmlns="http://www.w3.org/2000/svg" onload="window.compromised=true">
+        <image href="https://example.invalid/image" />
+    </svg>
+    <TextView android:text="@string/title" android:background="url(https://example.invalid)"
+        android:textColor="@color/untrusted" android:onClick="window.compromised=true" />
+    <ImageView android:src="file:///etc/passwd"/>
+    <View android:background="@drawable/button" />
+</FrameLayout>

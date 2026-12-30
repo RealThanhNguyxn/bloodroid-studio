@@ -8,7 +8,12 @@ from unittest.mock import patch
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
-from android_build import _platform, _run, _tool, build_project, create_project
+import android_build
+from android_build import _debug_manifest, _platform, _run, _tool, build_project, create_project
+
+requires_core = unittest.skipUnless(
+    (Path(android_build.__file__).resolve().parent / "build/core").is_file(),
+    "Run ./build.sh to enable native template tests")
 
 
 class ProjectTest(unittest.TestCase):
@@ -18,6 +23,7 @@ class ProjectTest(unittest.TestCase):
         self.root = Path(temp.name) / "app with spaces"
         self.main = self.root / "app/src/main"
 
+    @requires_core
     def test_scaffold(self):
         create_project(self.root, """@Bob's <test> & "friends" 日本""", "com.test.demo")
         for path in self.main.rglob("*.xml"):
@@ -27,6 +33,17 @@ class ProjectTest(unittest.TestCase):
         self.assertIn("applicationId 'com.test.demo'", (self.root / "app/build.gradle").read_text())
         self.assertIn("include ':app'", (self.root / "settings.gradle").read_text())
         self.assertIn("""@Bob's &lt;test&gt; &amp;""", (self.main / "res/values/strings.xml").read_text())
+        for name in ("button", "panel"):
+            self.assertTrue((self.main / f"res/drawable/{name}.xml").is_file())
+        self.assertNotIn("package", ET.parse(self.main / "AndroidManifest.xml").getroot().attrib)
+
+    def test_invalid_native_plan(self):
+        with patch.object(Path, "is_file", return_value=True), patch(
+                "android_build.subprocess.check_output", return_value=b"bad.xml ../bad.xml") as plan:
+            with self.assertRaisesRegex(ValueError, "Invalid path"):
+                create_project(self.root, "Demo", "com.example")
+            self.assertEqual(plan.call_args.kwargs["input"], b"Pcom.example")
+        self.assertFalse(self.root.exists())
 
     def test_bad_inputs_leave_no_files(self):
         for package in ("", "app", ".x", "../x", "x..y", "a.class", "x.0", "a.b';println(1)"):
@@ -37,6 +54,7 @@ class ProjectTest(unittest.TestCase):
                 create_project(self.root, name, "x.y")
         self.assertFalse(self.root.exists())
 
+    @requires_core
     def test_no_overwrite(self):
         self.root.mkdir()
         create_project(self.root, "Demo", "org.example")
@@ -45,7 +63,6 @@ class ProjectTest(unittest.TestCase):
         self.assertFalse((self.main / "java/org/other").exists())
 
     def test_failed_gradle_does_not_return_stale_output(self):
-        create_project(self.root, "Demo", "org.example")
         stale = self.root / "app/build/outputs/apk/debug/app-debug.apk"
         stale.parent.mkdir(parents=True)
         stale.touch()
@@ -84,17 +101,35 @@ class ProjectTest(unittest.TestCase):
         self.assertIn("line 1", result["log"])
 
     def test_output_symlink(self):
-        create_project(self.root, "Demo", "com.example")
+        self.main.mkdir(parents=True)
         (self.root / "app/build").symlink_to(self.main)
         result = build_project(self.root)
         self.assertFalse(result["ok"])
         self.assertIn("symlink", result["log"])
         self.assertFalse((self.main / "outputs").exists())
 
-    @patch("android_build._gradle_command", return_value=[])
-    def test_real_debug_apk_and_failed_rebuild(self, _command):
+    def test_manifest_defaults_from_gradle(self):
+        self.main.mkdir(parents=True)
+        (self.main / "AndroidManifest.xml").write_text("<manifest><application /></manifest>")
+        app = self.root / "app"
+        staged = self.root / "staged"
+        staged.mkdir()
+        for filename, script in [
+            ("build.gradle", "namespace 'com.example'\nminSdkVersion 24\nversionName '1.2-beta'"),
+            ("build.gradle.kts", 'namespace = "com.example"\nminSdk = 24\nversionName = "1.2-beta"'),
+        ]:
+            with self.subTest(filename=filename):
+                (app / filename).write_text(script)
+                self.assertEqual(_debug_manifest(app, staged), "24")
+                manifest = ET.parse(staged / "AndroidManifest.xml").getroot()
+                self.assertEqual(manifest.get("package"), "com.example")
+                self.assertIn("1.2-beta", manifest.attrib.values())
+                (app / filename).unlink()
+
+    @requires_core
+    def test_real_debug_apk_and_failed_rebuild(self):
         try:
-            _platform()
+            platform = _platform()
         except RuntimeError as error:
             self.skipTest(str(error))
         if not (all(_tool(t) for t in ("apksigner", "aapt", "zipalign")) and
@@ -104,7 +139,9 @@ class ProjectTest(unittest.TestCase):
 
         home = self.root.parent / "home"
         home.mkdir()
-        self.enterContext(patch.dict(os.environ, HOME=str(home)))
+        env = patch.dict(os.environ, HOME=str(home), ANDROID_HOME=str(platform.parents[2]))
+        env.start()
+        self.addCleanup(env.stop)
         self.root = self.root.parent / "app; touch injected"
         self.main = self.root / "app/src/main"
         create_project(self.root, """@Bob's <test> & "friends" 日本""", "org.demo.app")
@@ -116,7 +153,8 @@ class ProjectTest(unittest.TestCase):
             return {p: p.read_bytes() for p in self.main.rglob("*") if p.is_file()}
 
         before = sources()
-        result = build_project(self.root)
+        with patch("android_build._gradle_command", return_value=[]):
+            result = build_project(self.root)
         self.assertTrue(result["ok"], result["log"])
         self.assertEqual(result["package"], "org.demo.app")
         self.assertEqual(result["activity"], "org.demo.app.MainActivity")
@@ -137,9 +175,23 @@ class ProjectTest(unittest.TestCase):
 
         original = apk.read_bytes()
         (self.main / "java/org/demo/app/MainActivity.java").write_text("bad java")
-        failed = build_project(self.root)
+        with patch("android_build._gradle_command", return_value=[]):
+            failed = build_project(self.root)
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["apk"], "")
         self.assertIn("MainActivity.java", failed["log"])
         self.assertEqual(apk.read_bytes(), original)
         self.assertEqual(list(apk.parent.iterdir()), [apk])
+
+        # A wrapper fixture supplies the real APK so both paths exercise the
+        # signature check and metadata extraction without fetching Gradle.
+        apk.rename(self.root / "fixture.apk")
+        (self.root / "gradlew").write_text("cp fixture.apk app/build/outputs/apk/debug/app-debug.apk\n")
+        wrapped = build_project(self.root)
+        self.assertTrue(wrapped["ok"], wrapped["log"])
+        self.assertEqual(wrapped["activity"], result["activity"])
+        (self.root / "fixture.apk").write_bytes(original[:200])
+        damaged = build_project(self.root)
+        self.assertFalse(damaged["ok"])
+        self.assertEqual(damaged["apk"], "")
+        self.assertIn("apksigner", damaged["log"])

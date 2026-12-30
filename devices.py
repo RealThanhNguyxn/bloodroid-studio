@@ -59,6 +59,8 @@ def devices() -> list:
 
 
 def _component(package, activity):
+    if not isinstance(activity, str):
+        raise RuntimeError("Invalid or missing launcher activity.")
     activity = activity.removeprefix(package + "/")
     if not re.fullmatch(r"\.?[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", activity, re.ASCII):
         raise RuntimeError("Invalid or missing launcher activity.")
@@ -117,13 +119,14 @@ def device_action(action: str, serial: str, apk: str = "", package: str = "",
         # even though no command is passed through a shell on the host.
         if not re.fullmatch(r"[A-Za-z]\w*(?:\.[A-Za-z]\w*)+", package, re.ASCII):
             raise RuntimeError("Invalid or missing application package.")
-        if action == "run":
+        deploy = action == "run" or (action == "debug" and bool(apk))
+        if deploy:
             component = _component(package, activity)
             path = Path(apk).absolute()
             if path.suffix.lower() != ".apk" or not path.is_file():
                 raise RuntimeError("APK not found. Build the app first.")
         adb = _selected_adb(serial)
-        if action == "run":
+        if deploy:
             install = _call(*adb, "install", "-r", str(path), timeout=120, merge=True)
             if "Success" not in install.splitlines():
                 raise RuntimeError(install or "ADB did not confirm installation.")
@@ -139,7 +142,7 @@ def device_action(action: str, serial: str, apk: str = "", package: str = "",
             if stop:
                 raise RuntimeError(stop)
             log.append(f"Stopped {package} on {serial}.")
-        else:
+        if action in ("debug", "logcat"):
             pid = _app_pid(adb, package)
             if action == "debug":
                 log.append(_debug(adb, serial, pid))

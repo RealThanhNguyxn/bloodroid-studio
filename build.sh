@@ -7,9 +7,7 @@ if [ ! -x "$root/bootstrap/seed" ]; then
     mkdir -p "$root"
     git -C "$root" init -q
     git -C "$root" fetch -q --depth=1 https://github.com/jkindrix/blood.git "$rev"
-    git -C "$root" checkout -q FETCH_HEAD -- bootstrap
+    git -C "$root" checkout -q FETCH_HEAD -- bootstrap runtime/blood-runtime
 fi
-export BLOOD_RUST_RUNTIME="$root/bootstrap/libblood_runtime_blood.a"
-mkdir -p build
-"$root/bootstrap/seed" build core.blood --release --no-cache -o build/core.ll
-test -x build/core
+perf/native.sh "$root" core.blood build/core
+BLOOD_ROOT="$root" ./build_index.sh

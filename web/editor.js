@@ -5,6 +5,13 @@ const PAD = 10
 const BUFFER = 48
 const kinds = ['', 'keyword', 'type', 'string', 'comment', 'number', 'call', 'attribute', 'element']
 
+const words = {
+    xml: 'android:id android:layout_width android:layout_height android:orientation android:padding android:layout_margin android:text android:textColor android:background android:gravity android:src android:hint android:contentDescription match_parent wrap_content LinearLayout FrameLayout ScrollView TextView ImageView EditText Button View ConstraintLayout manifest application activity uses-permission resources string color style',
+    android: 'Activity AppCompatActivity AlertDialog Bundle Bitmap Context Intent LayoutInflater Log MainActivity RecyclerView String TextView Toast View ViewGroup Button onCreate onResume onPause onDestroy onStart onStop setContentView findViewById setOnClickListener startActivity getResources getString class interface import package private public protected final return if else for while this super true false null try catch throw',
+    java: '@Override abstract boolean break case char continue default double enum extends float implements instanceof int long native new short static switch synchronized throws void',
+    kotlin: 'as data fun in internal is lateinit object open override sealed suspend val var when'
+}
+
 const style = `
 .bs-editor { position:relative; width:100%; height:100%; min-height:0; overflow:hidden;
     background:#1e1f22; color:#bcbec4; color-scheme:dark; text-align:left;
@@ -37,9 +44,27 @@ const style = `
 .bs-editor .tok-string { color:#6aab73; }
 .bs-editor .tok-comment { color:#89919d; }
 .bs-editor .tok-number { color:#2aacb8; }
-.bs-editor .tok-call { color:#56a8f5; }
+.bs-editor .tok-call, .bs-editor .tok-function { color:#56a8f5; }
 .bs-editor .tok-attribute, .bs-editor .tok-annotation { color:#c77dbb; }
 .bs-editor .tok-element, .bs-editor .tok-tag { color:#e8bf6a; }
+.bs-editor .bs-match { background:#735c2a; }
+.bs-editor .bs-find, .bs-editor .bs-complete { position:absolute; background:#2b2d30; color:#dfe1e5;
+    border:1px solid #45484e; font:13px/20px system-ui,sans-serif; }
+.bs-editor .bs-find { inset:0 0 auto; padding:5px 8px; overflow:auto; }
+.bs-editor .bs-find-row { display:flex; align-items:center; gap:5px; height:30px; }
+.bs-editor [hidden] { display:none; }
+.bs-editor .bs-find input { font:inherit; background:#1e1f22; color:inherit; border:1px solid #56585d;
+    border-radius:4px; padding:2px 6px; flex:1; min-width:50px; }
+.bs-editor button { background:transparent; color:inherit; border:none; padding:3px 8px;
+    font:inherit; text-transform:none; border-radius:4px; cursor:pointer; white-space:nowrap; }
+.bs-editor button:hover { background:#41444a; }
+.bs-editor .bs-complete { max-width:95%; overflow:auto; border-radius:5px; padding:3px;
+    box-shadow:0 5px 14px #0006; }
+.bs-editor .bs-complete button { display:block; width:100%; text-align:left; font:13px/18px monospace; }
+.bs-editor .bs-complete [aria-selected=true] { background:#2e436e; color:white; }
+.bs-editor:has(.bs-find:not([hidden])) { --bar:42px; }
+.bs-editor:has(.bs-find-row + .bs-find-row:not([hidden])):has(.bs-find:not([hidden])) { --bar:72px; }
+.bs-editor .bs-scroll, .bs-editor .bs-gutter { top:var(--bar, 0px); }
 `
 
 function node(parent, tag, cls, text = '') {
@@ -79,9 +104,28 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     mirror.setAttribute('aria-hidden', 'true')
     gutter.setAttribute('aria-hidden', 'true')
 
+    const find = node(root, 'div', 'bs-find')
+    const searchRow = node(find, 'div', 'bs-find-row')
+    const query = node(searchRow, 'input', '')
+    const status = node(searchRow, 'span', '')
+    const replaceRow = node(find, 'div', 'bs-find-row')
+    const replacement = node(replaceRow, 'input', '')
+    const menu = node(root, 'div', 'bs-complete')
+    find.hidden = menu.hidden = true
+    status.setAttribute('role', 'status')
+    menu.setAttribute('role', 'listbox')
+    for (const [el, name] of [[query,'Find'], [replacement,'Replace']]) {
+        el.placeholder = name
+        el.setAttribute('aria-label', name)
+        el.spellcheck = false
+    }
+
     let text = '', starts, tokens, issues
     let first, limit, base, end, anchor, head, current = -1
-    let appliedStart, appliedEnd, appliedDirection
+    let appliedStart, appliedEnd, appliedDirection, filename
+    const undo = [], redo = []
+    const left = () => Math.min(anchor, head)
+    const right = () => Math.max(anchor, head)
     const rowOf = offset => upperBound(starts, offset) - 1
     const lineEnd = row => (starts[row + 1] ?? text.length + 1) - 1
     const offsetAt = (line, column) => {
@@ -110,18 +154,23 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
                 number.classList.add('bs-issue')
                 number.title = errors.map(d => d.message).join('\n')
             }
+            const match = !find.hidden && head !== anchor && left() >= starts[row] && right() <= stop &&
+                text.slice(left(), right()) === query.value
             let pos = starts[row], e = 0
             while (pos < stop) {
                 while (t < tokens.length && tokens[t].end <= pos) t++
                 while (errors && e < errors.length && errors[e].offset < pos) e++
                 const tok = tokens[t]
                 const error = errors?.[e]?.offset
-                const kind = tok && tok.start <= pos ? (kinds[tok.kind] || tok.kind) : ''
-                const next = Math.min(stop, (kind ? tok.end : tok?.start) ?? stop,
+                const kind = tok && tok.start <= pos ? (kinds[tok.kind] || tok.kind || 'plain') : ''
+                const matched = match && pos >= left() && pos < right()
+                const boundary = matched ? right() : match && pos < left() ? left() : stop
+                const next = Math.min(boundary, (kind ? tok.end : tok?.start) ?? stop,
                     error === pos ? pos + (text.codePointAt(pos) > 65535 ? 2 : 1) : error ?? stop)
                 const chunk = text.slice(pos, next)
-                if (kind || error === pos) {
+                if (kind || error === pos || matched) {
                     const span = node(line, 'span', kind ? 'tok-' + kind : '', chunk)
+                    if (matched) span.classList.add('bs-match')
                     if (error === pos) span.classList.add('bs-error')
                 } else line.append(chunk)
                 pos = next
@@ -152,7 +201,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     }
 
     function render(force = false) {
-        const top = Math.floor(scroll.scrollTop / ROW)
+        const top = Math.min(starts.length - 1, Math.floor(scroll.scrollTop / ROW))
         const bottom = Math.min(starts.length, top + Math.ceil(scroll.clientHeight / ROW) + 1)
         if (force || (first && top < first + 8) || (limit < starts.length && bottom > limit - 8)) {
             first = Math.max(0, top - BUFFER)
@@ -166,7 +215,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
             highlight()
             // Let Chromium measure tabs, fallback fonts and wide glyphs.
             if (input.scrollWidth > input.clientWidth) sheet.style.width = input.scrollWidth + 2 + 'px'
-            input.scrollLeft = 0
+            input.scrollTop = input.scrollLeft = 0
             syncSelection()
         }
         nums.style.transform = `translateY(${first * ROW + PAD - scroll.scrollTop}px)`
@@ -175,6 +224,21 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     function notifyCursor() {
         const row = rowOf(head)
         onCursor?.(row + 1, head - starts[row] + 1)
+    }
+
+    // Measure the caret on the mirror, accounting for tabs and fallback fonts.
+    function caretX(line) {
+        let remaining = head - starts[rowOf(head)]
+        for (const part of line.childNodes) {
+            if (remaining <= part.textContent.length) {
+                const range = document.createRange()
+                range.setStart(part.firstChild || part, remaining)
+                range.collapse(true)
+                return range.getBoundingClientRect().left - line.getBoundingClientRect().left
+            }
+            remaining -= part.textContent.length
+        }
+        return 0
     }
 
     function reveal() {
@@ -187,22 +251,10 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         syncSelection()
         const line = mirror.children[row - first]
         if (line) {
-            // A collapsed range measures the caret even after tabs and emoji.
-            let remaining = head - starts[row]
-            for (const part of line.childNodes) {
-                if (remaining <= part.textContent.length) {
-                    const range = document.createRange()
-                    range.setStart(part.firstChild || part, remaining)
-                    range.collapse(true)
-                    const x = range.getBoundingClientRect().left - line.getBoundingClientRect().left
-                    const width = scroll.clientWidth - gutter.offsetWidth - 24
-                    if (x < scroll.scrollLeft || x > scroll.scrollLeft + width)
-                        scroll.scrollLeft = Math.max(0, x - width / 2)
-                    break
-                }
-                remaining -= part.textContent.length
-            }
-            if (!line.firstChild) scroll.scrollLeft = 0
+            const x = caretX(line)
+            const width = scroll.clientWidth - gutter.offsetWidth - 24
+            if (x < scroll.scrollLeft || x > scroll.scrollLeft + width)
+                scroll.scrollLeft = Math.max(0, x - width / 2)
         }
         notifyCursor()
     }
@@ -225,8 +277,12 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         highlight()
     }
 
-    function setText(value, filename = '') {
-        text = value.replace(/\r\n?/g, '\n')
+    function setText(value, name = '') {
+        if (find.contains(document.activeElement)) focus()
+        find.hidden = menu.hidden = true
+        filename = name
+        undo.length = redo.length = 0
+        text = (value ?? '').replace(/\r\n?/g, '\n')
         input.setAttribute('aria-label', filename || 'Source editor')
         tokens = []
         issues = new Map()
@@ -234,7 +290,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         sheet.style.width = ''
         indexLines()
         render(true)
-        notifyCursor()
+        if (value !== undefined) notifyCursor()
     }
 
     scroll.addEventListener('scroll', () => render())
@@ -251,39 +307,333 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         select(starts[row], starts[row + 1] ?? text.length)
     })
 
-    input.addEventListener('selectionchange', () => {
-        if (appliedStart === input.selectionStart && appliedEnd === input.selectionEnd &&
-            (appliedStart === appliedEnd || appliedDirection === input.selectionDirection)) return
-        const backward = input.selectionDirection === 'backward'
-        anchor = base + (backward ? input.selectionEnd : input.selectionStart)
-        head = base + (backward ? input.selectionStart : input.selectionEnd)
+    function readSelection(extend = extending) {
+        const {selectionStart:a, selectionEnd:b, selectionDirection:direction} = input
+        if (appliedStart === a && appliedEnd === b && (a === b || appliedDirection === direction)) return
+        appliedStart = a
+        appliedEnd = b
+        appliedDirection = direction
+        const backward = direction === 'backward'
+        if (!extend) anchor = base + (backward ? b : a)
+        head = base + (backward ? a : b)
+        input.style.caretColor = ''
         markLine()
         notifyCursor()
-    })
-    input.addEventListener('input', () => {
-        text = text.slice(0, base) + input.value + text.slice(end)
-        anchor = base + input.selectionStart
-        head = base + input.selectionEnd
-        tokens = []
+    }
+
+    // Record only the replaced range. Native undo cannot span textarea windows.
+    function apply(from, to, value, a, b) {
+        text = text.slice(0, from) + value + text.slice(to)
+        anchor = a
+        head = b
+        // Keep unaffected visible tokens until the next asynchronous Blood
+        // result. Never walk or mutate the full analysis on a keystroke.
+        const delta = value.length - (to - from)
+        const visible = []
+        for (let i = upperBound(tokens, base, 'end'); i < tokens.length && tokens[i].start < end; i++) {
+            const token = tokens[i]
+            if (token.end <= from) visible.push(token)
+            else if (token.start >= to)
+                visible.push({...token, start:token.start + delta, end:token.end + delta})
+        }
+        tokens = visible
         issues.clear()
         indexLines()
         render(true)
         reveal()
+        if (!menu.hidden) complete()
         onChange?.(text)
-    })
-    input.addEventListener('keydown', event => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-            event.preventDefault()
-            onSave?.()
+    }
+
+    function replace(from, to, value, a = from + value.length, b = a, typing = false) {
+        const prior = undo.at(-1)
+        const now = performance.now()
+        if (typing && from === to && prior?.typing && prior.from + prior.value.length === from &&
+            now - prior.time < 750 && prior.old === '') {
+            prior.value += value
+            prior.after = [a, b]
+            prior.time = now
+        } else {
+            undo.push({from, old:text.slice(from, to), value, before:[anchor, head],
+                after:[a, b], time:now, typing})
+            if (undo.length > 300) undo.shift()
+        }
+        redo.length = 0
+        apply(from, to, value, a, b)
+    }
+
+    function history(back) {
+        const item = (back ? undo : redo).pop()
+        if (!item) return
+        item.typing = false
+        const destination = back ? redo : undo
+        destination.push(item)
+        const {from, old, value, before, after} = item
+        if (back) apply(from, from + value.length, old, ...before)
+        else apply(from, from + old.length, value, ...after)
+    }
+
+    function indent(remove) {
+        const start = rowOf(left())
+        if (!remove && anchor === head) {
+            const count = 4 - (head - starts[start]) % 4
+            replace(head, head, ' '.repeat(count))
+            return
+        }
+        const last = rowOf(Math.max(left(), right() - 1))
+        const from = starts[start], to = lineEnd(last)
+        let a = anchor, b = head
+        const lines = []
+        for (let i = start; i <= last; i++) {
+            const line = text.slice(starts[i], lineEnd(i))
+            const delta = remove ? -line.match(/^(?:\t| {0,4})/)[0].length : 4
+            if (anchor >= starts[i]) a += Math.max(starts[i] - anchor, delta)
+            if (head >= starts[i]) b += Math.max(starts[i] - head, delta)
+            lines.push(remove ? line.slice(-delta) : '    ' + line)
+        }
+        if (!remove || lines.join('\n') !== text.slice(from, to)) replace(from, to, lines.join('\n'), a, b)
+    }
+
+    function newline() {
+        const prefix = text.slice(starts[rowOf(left())], left())
+        const spaces = prefix.match(/^[ \t]*/)[0]
+        const opens = /[{[(]\s*$/.test(prefix) ||
+            (/\.xml$/i.test(filename) && /<[\w.:-]+(?:\s[^<>]*)?(?<!\/)>(?:\s*)$/.test(prefix))
+        const line = '\n' + spaces + (opens ? '    ' : '')
+        const close = opens && /^(?:[}\])]|<\/)/.test(text.slice(right(), right() + 2))
+        replace(left(), right(), line + (close ? '\n' + spaces : ''), left() + line.length)
+    }
+
+    // The native selection may be clipped to the rendered rows.
+    let extending = false
+    input.addEventListener('selectionchange', () => readSelection(extending))
+    scroll.addEventListener('mousedown', event => {
+        if (event.target === sheet || (event.target === scroll &&
+            event.offsetX < scroll.clientWidth && event.offsetY < scroll.clientHeight)) {
+            focus()
+            select(text.length)
         }
     })
+    input.addEventListener('pointerdown', event => {
+        menu.hidden = true
+        extending = event.shiftKey
+        if (!extending) appliedStart = -1
+    })
+    for (const type of ['copy', 'cut']) input.addEventListener(type, event => {
+        readSelection()
+        if (anchor === head) return
+        event.preventDefault()
+        event.clipboardData.setData('text/plain', text.slice(left(), right()))
+        if (type === 'cut') replace(left(), right(), '')
+    })
+    input.addEventListener('paste', event => {
+        event.preventDefault()
+        readSelection()
+        replace(left(), right(), event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n'))
+    })
+    input.addEventListener('beforeinput', event => {
+        readSelection()
+        const type = event.inputType
+        if (type === 'historyUndo' || type === 'historyRedo') {
+            event.preventDefault()
+            history(type === 'historyUndo')
+        } else if (!event.isComposing && (left() < base || right() > end)) {
+            if ((type.startsWith('delete') && anchor !== head) || type === 'insertText') {
+                event.preventDefault()
+                replace(left(), right(), event.data || '')
+            } else reveal()
+        }
+    })
+    input.addEventListener('input', event => {
+        // Diff only the mounted page, resolving edits among repeating characters
+        // with the native caret. This also covers composition and word deletion.
+        const prev = text.slice(base, end), next = input.value
+        let start = 0, oldEnd = prev.length, newEnd = next.length
+        const max = Math.min(oldEnd, newEnd, input.selectionStart, Math.max(0, left() - base))
+        while (start < max && prev[start] === next[start]) start++
+        while (oldEnd > start && newEnd > start && prev[oldEnd - 1] === next[newEnd - 1]) {
+            oldEnd--
+            newEnd--
+        }
+        replace(base + start, base + oldEnd, next.slice(start, newEnd),
+            base + input.selectionStart, base + input.selectionEnd, event.inputType === 'insertText')
+    })
+    input.addEventListener('keydown', event => {
+        if (event.isComposing || event.defaultPrevented) return
+        readSelection()
+        const mod = event.ctrlKey || event.metaKey
+        const key = event.key.toLowerCase()
+        extending = event.shiftKey
+        if (!menu.hidden && ['arrowup','arrowdown','tab','enter','escape'].includes(key)) {
+            if (key === 'escape') menu.hidden = true
+            else if (key === 'tab' || key === 'enter') accept()
+            else choose(choice + (key === 'arrowup' ? -1 : 1))
+        } else if (mod && key === ' ') complete()
+        else if (mod && !event.shiftKey && (key === 'f' || key === 'h')) openFind(key === 'h')
+        else if (key === 'escape' && !find.hidden) closeFind()
+        else if (key === 'f3' && query.value) search(event.shiftKey)
+        else if (mod && key === 's') onSave?.()
+        else if (mod && key === 'a') select(0, text.length)
+        else if (mod && (key === 'z' || key === 'y')) history(key === 'z' && !event.shiftKey)
+        else if (mod && (key === 'home' || key === 'end')) {
+            const pos = key === 'home' ? 0 : text.length
+            select(extending ? anchor : pos, pos)
+        } else if (key === 'pageup' || key === 'pagedown') {
+            const row = rowOf(head)
+            const step = Math.max(1, Math.floor(scroll.clientHeight / ROW) - 1)
+            const pos = offsetAt(row + 1 + (key === 'pageup' ? -step : step), head - starts[row] + 1)
+            select(extending ? anchor : pos, pos)
+        } else if (key === 'tab' && !mod) indent(event.shiftKey)
+        else if (key === 'enter' && !mod) newline()
+        else {
+            if (key.startsWith('arrow') || ['home','end','delete','backspace'].includes(key)) {
+                menu.hidden = true
+                if (head < base || head > end) reveal()
+                requestAnimationFrame(() => {
+                    readSelection(extending)
+                    reveal()
+                })
+            }
+            return
+        }
+        event.preventDefault()
+    })
 
-    setText('')
+    function button(parent, label, title, action) {
+        const el = node(parent, 'button', '', label)
+        el.type = 'button'
+        el.title = title
+        el.setAttribute('aria-label', title)
+        el.onclick = action
+        return el
+    }
+
+    function openFind(withReplace) {
+        menu.hidden = true
+        find.hidden = false
+        replaceRow.hidden = !withReplace
+        const selection = text.slice(left(), Math.min(right(), left() + 512))
+        if (selection && !selection.includes('\n')) query.value = selection
+        status.textContent = ''
+        query.focus()
+        query.select()
+        highlight()
+    }
+
+    function closeFind() {
+        find.hidden = true
+        highlight()
+        focus()
+        reveal()
+    }
+
+    function search(previous = false, from = previous ? left() - 1 : right()) {
+        const q = query.value
+        status.textContent = ''
+        if (!q) {
+            highlight()
+            return false
+        }
+        let index = previous ? (from < 0 ? -1 : text.lastIndexOf(q, from)) : text.indexOf(q, from)
+        if (index < 0) index = previous ? text.lastIndexOf(q) : text.indexOf(q)
+        if (index < 0) {
+            highlight()
+            status.textContent = 'No matches'
+            return false
+        }
+        select(index, index + q.length)
+        highlight()
+        return true
+    }
+
+    function replaceOne() {
+        if (!query.value) return
+        if (text.slice(left(), right()) !== query.value && !search()) return
+        replace(left(), right(), replacement.value)
+        search()
+    }
+
+    function replaceAll() {
+        const q = query.value
+        if (!q || !search(false, 0)) return
+        // A function keeps replacement strings such as $& literal.
+        const result = text.replaceAll(q, () => replacement.value)
+        replace(0, text.length, result, left() + replacement.value.length)
+        status.textContent = 'Replaced all'
+    }
+
+    button(searchRow, '↑', 'Previous match', () => search(true))
+    button(searchRow, '↓', 'Next match', () => search())
+    button(searchRow, '×', 'Close find', closeFind)
+    button(replaceRow, 'Replace', 'Replace once', replaceOne)
+    button(replaceRow, 'All', 'Replace all', replaceAll)
+    query.oninput = () => search(false, left())
+    find.onkeydown = event => {
+        if (event.key === 'Escape') closeFind()
+        else if (event.key === 'Enter' && event.target === query) search(event.shiftKey)
+        else if (event.key === 'Enter' && event.target === replacement) replaceOne()
+        else return
+        event.preventDefault()
+    }
+
+    let choice, prefixStart
+    function choose(index) {
+        choice = (index + menu.children.length) % menu.children.length
+        Array.from(menu.children).forEach((item, i) => item.setAttribute('aria-selected', i === choice))
+        menu.children[choice].scrollIntoView({block:'nearest'})
+    }
+
+    function accept() {
+        menu.hidden = true
+        replace(prefixStart, head, menu.children[choice].textContent)
+    }
+
+    function complete() {
+        menu.hidden = true
+        if (head !== anchor) return
+        const xml = /\.xml$/i.test(filename)
+        const before = text.slice(Math.max(head - 100, starts[rowOf(head)]), head)
+        const prefix = before.match(xml ? /[\w:.-]*$/ : /[@\w$]*$/)[0]
+        prefixStart = head - prefix.length
+        const dictionary = xml ? words.xml : words.android + ' ' + (/\.kts?$/i.test(filename) ? words.kotlin : words.java)
+        const nearby = text.slice(Math.max(0, head - 8192), head + 8192)
+        const names = nearby.match(xml ? /[\w:-]+/g : /[a-zA-Z_$][\w$]*/g) || []
+        const candidates = new Set([...dictionary.split(' '), ...names])
+        menu.replaceChildren()
+        for (const name of candidates) {
+            if (name === prefix || !name.toLowerCase().startsWith(prefix.toLowerCase())) continue
+            const el = button(menu, name, name, () => {
+                choice = Array.prototype.indexOf.call(menu.children, el)
+                accept()
+            })
+            el.setAttribute('role', 'option')
+            el.tabIndex = -1
+            if (menu.children.length === 8) break
+        }
+        if (!menu.children.length) return
+        reveal()
+        const row = mirror.children[rowOf(head) - first]
+        const box = root.getBoundingClientRect()
+        if (!row) return
+        const rect = row.getBoundingClientRect()
+        const x = rect.left - box.left + caretX(row)
+        const y = rect.bottom - box.top
+        menu.hidden = false
+        menu.style.maxHeight = Math.max(y - ROW, box.height - y) - 10 + 'px'
+        menu.style.top = (y + menu.offsetHeight > box.height ? y - ROW - menu.offsetHeight : y) + 'px'
+        menu.style.left = Math.max(0, Math.min(x, box.width - menu.offsetWidth)) + 'px'
+        choose(0)
+    }
+
+    menu.onmousedown = event => event.preventDefault()
+    input.onblur = () => { menu.hidden = true }
+
+    setText()
     return {
         setText, getText:() => text, setAnalysis, focus,
-        goTo(line, column = 1) {
+        goTo(line, column = 1, length = 0) {
             focus()
-            select(offsetAt(line, column))
+            select(offsetAt(line, column), offsetAt(line, column + length))
         }
     }
 }
