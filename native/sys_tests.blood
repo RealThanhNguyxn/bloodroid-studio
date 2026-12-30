@@ -78,6 +78,8 @@ fn children(exe: &str) -> bool {
     Clock.usleep(100000);
     if !sys.alive(pid) || !sys.stop(pid) || !str_eq(sys.read("job.log",100),"partial") ||
        !sys.remove("job.log") { return false; }
+    let immediate = sys.start(&nap,"","job.log");
+    if immediate < 2 || !sys.stop(immediate) || !sys.remove("job.log") { return false; }
     let mut bad: Vec<&str> = Vec.new();
     bad.push("echo");
     bad.push("unsafe\0suffix");

@@ -322,12 +322,21 @@ pub fn alive(pid: i32) -> bool {
 pub fn stop(pid: i32) -> bool {
     if pid < 2 { return false; }
     if !alive(pid) { return true; }
-    if System.kill(-pid,15) < 0 { return false; }
+    // A cancel can arrive between fork and setsid. Wait for the new group,
+    // never fall back to signalling a PID that may have been recycled.
+    let mut sent = false;
+    for i in 0..20 {
+        if System.kill(-pid,15) == 0 { sent = true; break; }
+        if !alive(pid) { return true; }
+        System.usleep(5000);
+    }
+    if !sent { return false; }
     for i in 0..50 {
         System.usleep(20000);
         if !alive(pid) && System.kill(-pid,0) != 0 { return true; }
     }
-    System.kill(-pid,9) == 0 || !alive(pid)
+    let killed = System.kill(-pid,9) == 0;
+    !alive(pid) || killed
 }
 
 fn failure(message: &str) -> Output {
@@ -351,6 +360,13 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
     let cap = (limit as i64) + 1;
     let out = System.calloc(cap,1);
     let err = System.calloc(cap,1);
+    if @unsafe { out as usize } == 0 || @unsafe { err as usize } == 0 {
+        System.kill(-pid,9);
+        System.kill(pid,9);
+        let mut status = 0;
+        System.waitpid(pid,&mut status as *mut i32,0);
+        return failure("Cannot allocate process output buffers");
+    }
     let mut discard = [0u8; 8192];
     let scratch = &mut discard as *mut u8;
     let mut a: i64 = 0;
@@ -360,6 +376,7 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
     let mut expired = false;
     let mut fds = [outfd, 1, errfd, 1];
     loop {
+        // A forked descendant can keep writing after the direct child exits.
         if !done {
             let res = System.waitpid(pid,&mut status as *mut i32,1);
             done = res == pid;
@@ -371,9 +388,9 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
                 done = true;
             }
         }
-        let na = if a == cap { System.read(outfd,scratch,8192) }
+        let na = if done && a == cap { 0i64 } else if a == cap { System.read(outfd,scratch,8192) }
             else { System.read(outfd,add(out,a as usize),cap-a) };
-        let nb = if b == cap { System.read(errfd,scratch,8192) }
+        let nb = if done && b == cap { 0i64 } else if b == cap { System.read(errfd,scratch,8192) }
             else { System.read(errfd,add(err,b as usize),cap-b) };
         if a < cap && na > 0 { a += na; }
         if b < cap && nb > 0 { b += nb; }
@@ -381,7 +398,8 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
             if done { break; }
             if na == 0 { fds[0] = -1; }
             if nb == 0 { fds[2] = -1; }
-            System.poll(&mut fds as *mut i32,2,4);
+            if na == 0 && nb == 0 { System.usleep(250); }
+            else { System.poll(&mut fds as *mut i32,2,4); }
         }
     }
     let mut code = (status / 256) & 255;
@@ -396,19 +414,25 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32) -> Output
 fn execute(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32, detached: bool) -> Output {
     if timeout_ms <= 0 || limit <= 0 { return failure("Invalid process limits"); }
     // A private, anonymous stdin avoids pipe deadlocks on large JSON messages.
-    let tmp = System.tmpfile();
-    if @unsafe { tmp as usize } == 0 { return failure("Cannot create process input"); }
-    let fd = System.fileno(tmp);
-    if !write_fd(fd,input) || System.lseek(fd,0,0) != 0 {
-        System.fclose(tmp);
-        return failure("Cannot prepare process input");
+    let mut tmp = nil();
+    let mut fd: i32 = -1;
+    if str_len(input) == 0 {
+        fd = System.open(c("/dev/null"),0,0);
+    } else {
+        tmp = System.tmpfile();
+        if @unsafe { tmp as usize } == 0 { return failure("Cannot create process input"); }
+        fd = System.fileno(tmp);
+        if !write_fd(fd,input) || System.lseek(fd,0,0) != 0 {
+            System.fclose(tmp);
+            return failure("Cannot prepare process input");
+        }
     }
     let a = channel();
     let b = channel();
     let pid = launch_fds(args,dir,fd,a[1],b[1],detached);
     System.close(a[1]);
     System.close(b[1]);
-    System.fclose(tmp);
+    if @unsafe { tmp as usize } == 0 { System.close(fd); } else { System.fclose(tmp); }
     let result = if pid > 0 { capture(pid,a[0],b[0],timeout_ms,limit) }
         else { failure("Cannot launch process") };
     System.close(a[0]);
