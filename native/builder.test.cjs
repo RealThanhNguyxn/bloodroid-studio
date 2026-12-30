@@ -43,3 +43,77 @@ test('scaffold validates before writing and preserves UTF-8', t => {
   assert.match(fs.readFileSync(path.join(main, 'res/values/strings.xml'), 'utf8'), /&lt;Hello&gt; &amp; .*日本🐱/)
   assert.ok(call('create', {root, name: 'Another', package: 'com.example.other'}).error)
 })
+
+test('trust is explicit, wrapper failures retain status and never return stale APKs', t => {
+  const {create, root, call, build} = fixture(t)
+  create()
+  fs.writeFileSync(path.join(root, 'gradlew'), 'echo "$PWD $@" >&2\ntouch ran\nexit 12\n')
+  for (const trust of [undefined, false, 'true']) assert.equal(call('build', {trust}).ok, false)
+  assert.equal(fs.existsSync(path.join(root, 'ran')), false)
+  const result = build()
+  assert.equal(result.ok, false)
+  assert.equal(result.apk, '')
+  assert.ok(result.log.includes(root + ' --console=plain :app:assembleDebug'), result.log)
+  assert.match(result.log, /12/)
+  fs.writeFileSync(path.join(root, 'gradlew'), 'exit 0\n')
+  assert.match(build().log, /Missing debug APK/)
+  fs.symlinkSync(path.join(root, 'app/src'), path.join(root, 'app/build'))
+  assert.match(build().log, /symlink/)
+})
+
+const sdk = '/usr/lib/android-sdk/build-tools/debian'
+const hasSdk = fs.existsSync(process.env.BS_ANDROID_JAR || '/usr/lib/android-sdk/platforms/android-23/android.jar')
+function tool(name) {
+  return fs.existsSync(path.join(sdk, name)) ? path.join(sdk, name) : name
+}
+function verify(result) {
+  assert.equal(result.ok, true, result.log)
+  assert.equal(result.package, 'com.demo.timer')
+  assert.equal(result.activity, 'com.demo.timer.MainActivity')
+  assert.ok(path.isAbsolute(result.apk))
+  execFileSync(tool('apksigner'), ['verify', result.apk])
+  execFileSync(tool('zipalign'), ['-c', '4', result.apk])
+  const dex = execFileSync('unzip', ['-p', result.apk, 'classes.dex'], {maxBuffer: 16 << 20})
+  assert.equal(dex.subarray(0, 4).toString(), 'dex\n')
+  return dex
+}
+
+test('signed Java build stages inputs, includes assets and preserves good output on error',
+  {skip: !hasSdk}, t => {
+    const {create, root, env, build} = fixture(t)
+    create()
+    const main = path.join(root, 'app/src/main')
+    const manifest = path.join(main, 'AndroidManifest.xml')
+    const original = fs.readFileSync(manifest)
+    fs.mkdirSync(path.join(main, 'assets'))
+    fs.writeFileSync(path.join(main, 'assets/test.txt'), 'asset data')
+    env.BS_GRADLE = '/usr/bin/false'
+    const result = build()
+    verify(result)
+    assert.equal(execFileSync('unzip', ['-p', result.apk, 'assets/test.txt']).toString(), 'asset data')
+    assert.deepEqual(fs.readFileSync(manifest), original)
+    assert.equal(fs.statSync(path.join(env.HOME, '.android/debug.keystore')).mode & 0o777, 0o600)
+    const signed = fs.readFileSync(result.apk)
+    fs.writeFileSync(path.join(main, 'java/com/demo/timer/MainActivity.java'), 'bad java')
+    const failure = build()
+    assert.equal(failure.ok, false)
+    assert.match(failure.log, /MainActivity.java/)
+    assert.equal(failure.apk, '')
+    assert.deepEqual(fs.readFileSync(result.apk), signed)
+    assert.deepEqual(fs.readdirSync(path.dirname(result.apk)), ['app-debug.apk'])
+  })
+
+test('signed mixed Kotlin and Java APK includes Kotlin runtime',
+  {skip: !hasSdk || !process.env.BS_KOTLIN_CP}, t => {
+    const {create, root, build} = fixture(t)
+    create('kotlin')
+    const main = path.join(root, 'app/src/main')
+    fs.writeFileSync(path.join(main, 'java/com/demo/timer/Helper.java'),
+      'package com.demo.timer; public class Helper { MainActivity activity; }')
+    fs.mkdirSync(path.join(main, 'kotlin'))
+    fs.writeFileSync(path.join(main, 'kotlin/Extra.kt'), 'package com.demo.timer\nclass Extra(val helper: Helper)')
+    const dex = verify(build())
+    for (const name of ['com/demo/timer/Helper', 'com/demo/timer/Extra', 'kotlin/jvm/internal/Intrinsics']) {
+      assert.ok(dex.includes('L' + name + ';'), name)
+    }
+  })
