@@ -12,25 +12,39 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   const app = path.join(target, 'opt/bloodroid-studio')
   const payload = path.join(app, 'resources/app')
   const files = [
-    'server.py', 'devices.py', 'engine.py', 'android_index.py', 'android_build.py',
-    'tool_setup.py', 'kotlin_tools.py', 'studio_tools.py', 'setup/build.gradle', 'setup/settings.gradle',
-    'build/core', 'build/android_index', 'build/runner', 'build/provision', 'build/image',
-    'web/index.html', 'template/MainActivity.kt', 'electron/main.cjs',
+    'setup/build.gradle', 'setup/settings.gradle', 'build/analysis', 'build/device',
+    'build/guest', 'build/tools', 'build/workspace', 'build/builder', 'build/deps', 'build/router',
+    'build/runner', 'build/provision', 'build/image',
+    'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js', 'web/editor.js',
+    'web/icons.js', 'web/preview.js', 'web/mark.svg', 'template/MainActivity.kt',
+    'template/MainActivity.java', 'template/AndroidManifest.xml', 'electron/main.cjs',
     'electron/preload.cjs', 'electron/host.cjs', 'electron/icon.png'
   ]
   for (const file of [...files, 'runtime/electron', 'runtime/chrome-sandbox',
-    'setup/cache.zip', 'build/runner_tests', 'guest/image.blood']) {
+    'runtime/resources/default_app.asar', 'runtime/locales/en-US.pak', 'runtime/locales/de.pak',
+    'LICENSE-APACHE', 'LICENSE-MIT', 'setup/cache.zip', 'build/runner_tests', 'guest/image.blood']) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.writeFileSync(path.join(root, file), 'test', { mode: 0o775 })
   }
-  prepare(root, path.join(root, 'runtime'), target)
+  prepare(root, path.join(root, 'runtime'), target, root)
   const control = fs.readFileSync(path.join(target, 'DEBIAN/control'), 'utf8')
   assert.match(control, /^Architecture: amd64$/m)
   const deps = control.split('Depends: ')[1].split('\n')[0].split(', ')
-  for (const dep of ['python3 (>= 3.10)', 'android-sdk-platform-23', 'dalvik-exchange',
+  for (const dep of ['android-sdk-platform-23', 'dalvik-exchange',
     'openjdk-17-jdk-headless', 'android-sdk-build-tools', 'adb', 'qemu-system-x86',
     'e2fsprogs', 'curl', 'unzip', 'ca-certificates']) assert.ok(deps.includes(dep), dep)
 
+  assert.ok(fs.existsSync(path.join(app, 'resources/Notices/Blood-MIT')))
+  assert.ok(fs.existsSync(path.join(app, 'locales/en-US.pak')))
+  for (const file of ['resources/default_app.asar', 'locales/de.pak', 'electron']) {
+    assert.ok(!fs.existsSync(path.join(app, file)), file)
+  }
+  assert.deepEqual(fs.readdirSync(payload).sort(), ['build','electron','package.json','setup','template','web'])
+  assert.equal(JSON.parse(fs.readFileSync(path.join(payload, 'package.json'))).devDependencies, undefined)
+  const mac = path.join(root, 'mac')
+  require('../electron/package-app.cjs').stageApp(root, mac, path.join(root, 'build'), 'darwin')
+  assert.deepEqual(fs.readdirSync(path.join(mac, 'build')).sort(),
+    ['analysis','builder','deps','device','guest','router','tools','workspace'])
   const entry = fs.readFileSync(path.join(target, 'usr/share/applications/bloodroid-studio.desktop'), 'utf8')
   const executable = fs.readlinkSync(path.join(target, 'usr/bin/bloodroid-studio'))
   assert.ok(entry.includes('Exec=' + executable + '\n'))
@@ -40,8 +54,11 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   fs.accessSync(path.join(target, 'usr/share/icons/hicolor/256x256/apps/bloodroid-studio.png'))
   assert.equal(fs.statSync(path.join(app, 'chrome-sandbox')).mode & 0o7777, 0o4755)
   for (const file of files) assert.equal(fs.statSync(path.join(payload, file)).mode & 0o022, 0, file)
+  fs.unlinkSync(path.join(root, 'build/router'))
+  assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /router/)
+  fs.writeFileSync(path.join(root, 'build/router'), 'test', {mode: 0o755})
   fs.unlinkSync(path.join(root, 'setup/settings.gradle'))
-  assert.throws(() => prepare(root, path.join(root, 'runtime'), target), /settings.gradle/)
+  assert.throws(() => prepare(root, path.join(root, 'runtime'), target, root), /settings.gradle/)
   for (const file of ['setup/cache.zip', 'build/runner_tests', 'guest/image.blood']) {
     assert.ok(!fs.existsSync(path.join(payload, file)), file)
   }

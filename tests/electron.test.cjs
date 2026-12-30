@@ -92,33 +92,3 @@ test('close reaps active router calls and rejects queued requests', { timeout: 6
   const pid = Number(fs.readFileSync(marker))
   assert.throws(() => process.kill(pid, 0), {code:'ESRCH'})
 })
-test('Linux staging includes only runtime assets and both native executables', t => {
-  const { stage } = require('../electron/package-linux.cjs')
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bloodroid-package-'))
-  t.after(() => fs.rmSync(root, { recursive: true }))
-  const runtime = path.join(root, 'runtime')
-  const output = path.join(root, 'output')
-  const app = path.join(output, 'resources/app')
-  const needed = ['electron/main.cjs', 'electron/preload.cjs', 'electron/host.cjs',
-    'electron/icon.png', 'server.py', 'engine.py', 'android_build.py', 'devices.py',
-    'android_index.py', 'build/core', 'build/android_index', 'web/index.html',
-    'web/editor.js', 'web/style.css', 'template/MainActivity.java']
-  const ignored = ['electron/package-linux.cjs', 'node_modules/a.js', 'build/core.ll',
-    'projects/example.xml', '.tools/blood/bootstrap/seed', 'web/dev.map', 'web/.secret.js']
-  for (const file of [...needed, ...ignored, 'runtime/electron', 'runtime/resources/default_app.asar',
-    'runtime/locales/en-US.pak', 'runtime/locales/es.pak', 'runtime/LICENSE']) {
-    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
-    fs.writeFileSync(path.join(root, file), 'data', { mode: 0o755 })
-  }
-  stage(root, runtime, output)
-  for (const file of needed) assert.ok(fs.existsSync(path.join(app, file)), file)
-  for (const file of ignored) assert.ok(!fs.existsSync(path.join(app, file)), file)
-  for (const file of ['resources/default_app.asar', 'locales/es.pak', 'electron']) {
-    assert.ok(!fs.existsSync(path.join(output, file)), file)
-  }
-  fs.accessSync(path.join(output, 'bloodroid-studio'), fs.constants.X_OK)
-  fs.accessSync(path.join(app, 'build/core'), fs.constants.X_OK)
-  assert.ok(fs.existsSync(path.join(output, 'LICENSE')))
-  assert.ok(fs.existsSync(path.join(output, 'locales/en-US.pak')))
-  assert.equal(JSON.parse(fs.readFileSync(path.join(app, 'package.json'))).devDependencies, undefined)
-})

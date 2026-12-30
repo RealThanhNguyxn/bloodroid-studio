@@ -6,7 +6,7 @@ const { stage } = require('./package-linux.cjs')
 const { name, version } = require('../package.json')
 
 const depends = [
-  'python3 (>= 3.10)', 'openjdk-17-jdk-headless', 'android-sdk-build-tools',
+  'openjdk-17-jdk-headless', 'android-sdk-build-tools',
   'android-sdk-platform-23', 'dalvik-exchange', 'adb', 'qemu-system-x86',
   'e2fsprogs', 'coreutils', 'curl', 'unzip', 'ca-certificates',
   'libgtk-3-0t64', 'libnss3', 'libgbm1', 'libasound2t64', 'libcups2t64',
@@ -14,9 +14,9 @@ const depends = [
   'libxfixes3', 'libxrandr2', 'libxext6', 'libxcb1', 'libudev1', 'fonts-dejavu-core'
 ]
 
-function prepare(root, runtime, target) {
+function prepare(root, runtime, target, blood) {
   const app = path.join(target, 'opt', name)
-  stage(root, runtime, app, { installer: true })
+  stage(root, runtime, app, blood)
   // dpkg-deb records root ownership. Keep the helper and all its parents
   // unwritable by other users even if the build tree used a shared umask.
   for (const file of ['', ...fs.readdirSync(app, { recursive: true })]) {
@@ -32,6 +32,7 @@ function prepare(root, runtime, target) {
   for (const dir of [desktop, icons, bin]) fs.mkdirSync(dir, { recursive: true })
   fs.copyFileSync(path.join(__dirname, name + '.desktop'), path.join(desktop, name + '.desktop'))
   fs.copyFileSync(path.join(app, 'resources/app/electron/icon.png'), path.join(icons, name + '.png'))
+  fs.chmodSync(path.join(desktop, name + '.desktop'), 0o644)
   fs.symlinkSync(`/opt/${name}/${name}`, path.join(bin, name))
 
   const size = execFileSync('du', ['-sk', target], { encoding: 'utf8' }).split(/\s/)[0]

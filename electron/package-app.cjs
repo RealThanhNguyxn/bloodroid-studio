@@ -1,0 +1,47 @@
+// Stage the same editor and Blood modules on every target.
+const fs = require('node:fs')
+const path = require('node:path')
+const { name, productName, version, main } = require('../package.json')
+
+const programs = fs.readFileSync(path.resolve(__dirname, '../packaging/native.list'), 'utf8').trim().split(/\s+/)
+const assets = [
+  main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/icon.png',
+  'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js',
+  'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
+  'setup/build.gradle', 'setup/settings.gradle'
+]
+
+function stageApp(root, app, bin, platform = 'linux') {
+  const templates = fs.readdirSync(path.join(root, 'template')).filter(file => /^[\w.-]+\.(xml|java|kt|gradle)$/.test(file))
+  for (const file of ['MainActivity.java', 'MainActivity.kt', 'AndroidManifest.xml']) {
+    if (!templates.includes(file)) throw new Error('Missing template/' + file)
+  }
+  function copy(source, file, executable = false) {
+    const dest = path.join(app, file)
+    if (!fs.lstatSync(source).isFile()) throw new Error('Expected a regular file: ' + source)
+    if (executable) fs.accessSync(source, fs.constants.X_OK)
+    fs.mkdirSync(path.dirname(dest), {recursive: true})
+    fs.copyFileSync(source, dest)
+    fs.chmodSync(dest, executable ? 0o755 : 0o644)
+  }
+  for (const program of programs) {
+    if (platform !== 'linux' && program.startsWith('guest/')) continue
+    const tool = path.basename(program)
+    copy(path.join(bin, tool), 'build/' + tool, true)
+  }
+  for (const file of [...assets, ...templates.map(file => 'template/' + file)]) {
+    copy(path.join(root, file), file)
+  }
+  const manifest = { name, productName, version, main }
+  if (platform === 'linux') manifest.desktopName = name + '.desktop'
+  fs.writeFileSync(path.join(app, 'package.json'), JSON.stringify(manifest))
+}
+
+function bloodNotices(blood, dir) {
+  fs.mkdirSync(dir, { recursive: true })
+  for (const license of ['APACHE', 'MIT']) {
+    fs.copyFileSync(path.join(blood, 'LICENSE-' + license), path.join(dir, 'Blood-' + license))
+  }
+}
+
+module.exports = { stageApp, bloodNotices }

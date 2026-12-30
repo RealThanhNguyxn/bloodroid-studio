@@ -7,10 +7,9 @@ if [ ! -x "$root/bootstrap/seed" ]; then
     mkdir -p "$root"
     git -C "$root" init -q
     git -C "$root" fetch -q --depth=1 https://github.com/jkindrix/blood.git "$rev"
-    git -C "$root" checkout -q FETCH_HEAD -- bootstrap runtime/blood-runtime
+    git -C "$root" checkout -q FETCH_HEAD -- bootstrap runtime/blood-runtime LICENSE-APACHE LICENSE-MIT
 fi
-perf/native.sh "$root" core.blood build/core
-BLOOD_ROOT="$root" ./build_index.sh
-for tool in image provision runner; do
-    perf/native.sh "$root" "guest/$tool.blood" "build/$tool"
-done
+mkdir -p build
+while read -r source; do
+    perf/native.sh "$root" "$source.blood" "build/${source##*/}" </dev/null
+done < packaging/native.list
