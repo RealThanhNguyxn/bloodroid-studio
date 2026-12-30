@@ -30,6 +30,16 @@ Files live in `$BS_DATA/maven-v1`. Each POM and JAR gets a local SHA-256 pin bef
 
 Set `BS_DEPS_OFFLINE=1` to prevent the resolver from making network requests. This setting applies only to the direct resolver. Gradle has its own networking and cache policy. A missing file, bad checksum or unsafe cache path produces an explicit failure. To repair a corrupted file, close Studio, remove the affected cached JAR or POM, keep its `.sha256` pin and rebuild online. Investigate a persistent pin mismatch before trusting replacement content.
 
+## Local JARs
+
+To use only local libraries, append this exact line to the generated `app/build.gradle`.
+
+```groovy
+dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }
+```
+
+Place up to 32 regular JAR files directly under `app/libs`. The builder calls `build/deps local`, which sorts the paths and applies the same class-only checks without contacting Central. Missing or empty directories give an empty classpath. Symlinks, nested directories, other files and mixed local and Maven declarations require Gradle. The project owner supplies and trusts local files. The builder includes their contents in its cache key.
+
 ## Developer checks
 
 The internal command reads `{}` from stdin, the absolute project root from `BS_PROJECT` and the private Studio data directory from `BS_DATA`. It writes a single JSON object containing `ok`, `jars` and `log`. Only the trusted builder invokes it. It has no renderer operation.

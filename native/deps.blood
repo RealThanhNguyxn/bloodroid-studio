@@ -1,6 +1,10 @@
 mod sys;
 mod json;
 
+bridge "C" Directory {
+    fn faccessat(fd: i32, path: *const u8, mode: i32, flags: i32) -> i32;
+}
+
 // Internal helper for the trusted, generated single-app build. The builder
 // checks the script prefix and settings. Never evaluate project or POM code.
 fn byte(s: &str, i: usize) -> i32 {
@@ -519,7 +523,7 @@ fn class_jar(path: &str) -> bool {
 }
 
 fn fallback(reason: &str) -> &str {
-    let log = json.cat("Maven Central: ",reason,". Use Gradle for this build.\n");
+    let log = json.cat("Dependencies: ",reason,". Use Gradle for this build.\n");
     json.cat("{\"ok\":false,\"jars\":[],\"log\":",json.quote(log),"}")
 }
 
@@ -527,10 +531,81 @@ fn rejected(coord: &str, reason: &str) -> &str {
     fallback(json.cat(coord," – ",json.slice(reason,1,reason.as_bytes().len())))
 }
 
+fn before(a: &str, b: &str) -> bool {
+    let mut i: usize = 0;
+    while byte(a,i) >= 0 && byte(a,i) == byte(b,i) { i += 1; }
+    byte(a,i) < byte(b,i)
+}
+
+fn safe_path(path: &str) -> bool {
+    if !path.starts_with("/") { return false; }
+    let mut i: usize = 0;
+    while i < path.as_bytes().len() {
+        let c = byte(path,i);
+        // Classpath separator, control characters and unzip glob syntax.
+        if c < 32 || c == 127 || c == 58 || c == 42 || c == 63 || c == 91 { return false; }
+        i += 1;
+    }
+    true
+}
+
+fn success(paths: &Vec<&str>, log: &str) -> &str {
+    let mut out = String.new();
+    out.push_str("{\"ok\":true,\"jars\":[");
+    let mut i: usize = 0;
+    while i < paths.len() {
+        if i > 0 { out.push(44 as char); }
+        out.push_str(json.quote(paths[i]));
+        i += 1;
+    }
+    out.push_str("],\"log\":");
+    out.push_str(json.quote(log));
+    out.push_str("}");
+    out.as_str()
+}
+
+// Only the builder's exact fileTree declaration selects this operation.
+// Never accept a directory, repository or list of filenames from stdin.
+fn local_jars() -> &str {
+    let root = sys.env("BS_PROJECT");
+    let app = sys.join(root,"app");
+    let dir = sys.join(app,"libs");
+    if !safe_path(root) || sys.is_link(root) || sys.is_link(app) || sys.is_link(dir) ||
+        !sys.is_dir(app) || Directory.faccessat(-1,sys.c(app),1,0) != 0 {
+        return fallback("unsafe local library directory");
+    }
+    let mut jars: Vec<&str> = Vec.new();
+    if !sys.exists(dir) { return success(&jars,"No local libraries\n"); }
+    // Test read and search access before listing, since an unreadable
+    // directory must not be treated as an empty dependency set.
+    if !sys.is_dir(dir) || Directory.faccessat(-1,sys.c(dir),5,0) != 0 {
+        return fallback("unreadable local library directory");
+    }
+    let names = sys.list(dir);
+    if names.len() > 32 { return fallback("too many local libraries"); }
+    let mut i: usize = 0;
+    while i < names.len() {
+        let path = sys.join(dir,names[i]);
+        if !safe_path(path) || !path.ends_with(".jar") || sys.is_link(path) || !sys.is_file(path) {
+            return fallback("expected only regular JAR files in app/libs");
+        }
+        if !class_jar(path) { return fallback("unsupported local JAR contents or unzip is unavailable"); }
+        jars.push(path);
+        let mut j = i;
+        while j > 0 && before(path,jars[j-1]) {
+            jars[j] = jars[j-1];
+            j -= 1;
+        }
+        jars[j] = path;
+        i += 1;
+    }
+    success(&jars,"Local JARs from app/libs\n")
+}
+
 fn resolve() -> &str {
     let root = sys.env("BS_PROJECT");
     let data = sys.env("BS_DATA");
-    if !root.starts_with("/") || !data.starts_with("/") || data.contains(":") || sys.is_link(data) {
+    if !root.starts_with("/") || !safe_path(data) || sys.is_link(data) {
         return fallback("invalid project or cache root");
     }
     let app = sys.join(root,"app");
@@ -547,10 +622,6 @@ fn resolve() -> &str {
     }
     let dir = sys.join(data,"maven-v1");
     if sys.is_link(dir) || !sys.mkdirs(dir) { return fallback("unsafe or unavailable dependency cache"); }
-    sys.setenv("UNZIP","");
-    sys.setenv("UNZIPOPT","");
-    sys.setenv("ZIPINFO","");
-    sys.setenv("ZIPINFOOPT","");
     let deadline = sys.now_ms()+60000;
     let mut log = String.new();
     log.push_str("Maven Central\n");
@@ -571,29 +642,30 @@ fn resolve() -> &str {
     }
 
     // Do not download any JAR until the entire POM graph is supported.
-    let mut out = String.new();
-    out.push_str("{\"ok\":true,\"jars\":[");
+    let mut jars: Vec<&str> = Vec.new();
     i = 0;
     while i < queue.len() {
         let path = cached(dir,queue[i],".jar",deadline,&mut log);
         if path.starts_with("!") { return rejected(queue[i],path); }
         if !class_jar(path) { return fallback(str_concat(queue[i]," has unsupported JAR contents or unzip is unavailable")); }
-        if i > 0 { out.push(44 as char); }
-        out.push_str(json.quote(path));
+        jars.push(path);
         i += 1;
     }
-    out.push_str("],\"log\":");
-    out.push_str(json.quote(log.as_str()));
-    out.push_str("}");
-    out.as_str()
+    success(&jars,log.as_str())
 }
 
 fn main() -> i32 {
     let request = trim(json.read());
-    if !str_eq(args_get(1),"resolve") || !json.valid(request) || !request.starts_with("{") {
-        println_str(fallback("expected resolve with a JSON object"));
+    if !json.valid(request) || !request.starts_with("{") {
+        println_str(fallback("expected a JSON object"));
         return 0;
     }
-    println_str(resolve());
+    sys.setenv("UNZIP","");
+    sys.setenv("UNZIPOPT","");
+    sys.setenv("ZIPINFO","");
+    sys.setenv("ZIPINFOOPT","");
+    if str_eq(args_get(1),"resolve") { println_str(resolve()); }
+    else if str_eq(args_get(1),"local") { println_str(local_jars()); }
+    else { println_str(fallback("expected resolve or local")); }
     0
 }
