@@ -383,7 +383,9 @@ fn digest(path: &str, data: &str, legacy: bool) -> &str {
     if str_len(path) > 0 { argv.push(path); }
     let res = sys.run(&argv,"",data,5000,8192);
     if res.code != 0 || res.truncated { return ""; }
-    json.slice(res.out,0,seek(res.out,0,32))
+    // GNU checksum tools escape names containing a backslash or newline.
+    let start: usize = if res.out.starts_with("\\") { 1 } else { 0 };
+    json.slice(res.out,start,seek(res.out,0,32))
 }
 
 struct Download { status: &str, body: &str }
@@ -521,6 +523,10 @@ fn fallback(reason: &str) -> &str {
     json.cat("{\"ok\":false,\"jars\":[],\"log\":",json.quote(log),"}")
 }
 
+fn rejected(coord: &str, reason: &str) -> &str {
+    fallback(json.cat(coord," – ",json.slice(reason,1,reason.as_bytes().len())))
+}
+
 fn resolve() -> &str {
     let root = sys.env("BS_PROJECT");
     let data = sys.env("BS_DATA");
@@ -555,9 +561,9 @@ fn resolve() -> &str {
         while str_len(coord) > 0 {
             if depth > 4 { return fallback("parent POM chain too deep"); }
             let pom = cached(dir,coord,".pom",deadline,&mut log);
-            if pom.starts_with("!") { return fallback(json.cat(coord," ",pom)); }
+            if pom.starts_with("!") { return rejected(coord,pom); }
             let next = model(sys.read(pom,524288),coord,depth > 0,&mut queue);
-            if next.starts_with("!") { return fallback(json.cat(coord," ",next)); }
+            if next.starts_with("!") { return rejected(coord,next); }
             coord = next;
             depth += 1;
         }
@@ -570,7 +576,7 @@ fn resolve() -> &str {
     i = 0;
     while i < queue.len() {
         let path = cached(dir,queue[i],".jar",deadline,&mut log);
-        if path.starts_with("!") { return fallback(json.cat(queue[i]," ",path)); }
+        if path.starts_with("!") { return rejected(queue[i],path); }
         if !class_jar(path) { return fallback(str_concat(queue[i]," has unsupported JAR contents or unzip is unavailable")); }
         if i > 0 { out.push(44 as char); }
         out.push_str(json.quote(path));

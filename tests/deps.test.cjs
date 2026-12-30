@@ -49,7 +49,10 @@ function fixture(t) {
     const file = path.join(home, 'example.jar')
     const manifest = path.join(home, 'manifest')
     fs.writeFileSync(manifest, classPath ? 'Class-Path: file:/tmp/other.jar\n' : 'Manifest-Version: 1.0\n')
-    execFileSync('jar', ['cfm', file, manifest, '-C', source, entry])
+    fs.writeFileSync(path.join(source, 'Example.class'), 'fixture')
+    const files = ['-C', source, 'Example.class']
+    if (entry !== 'Example.class') files.push('-C', source, entry)
+    execFileSync('jar', ['cfm', file, manifest, ...files])
     return fs.readFileSync(file)
   }
   return { call, root, script, env, home, cache, declare, put, archive }
@@ -180,12 +183,19 @@ test('real Maven Central compile, run and offline integrity check', { skip: proc
   execFileSync('java', ['-classpath', cp, 'Check'])
   fs.appendFileSync(result.jars[0], 'damaged')
   fallback(call(), /integrity/)
+  fs.unlinkSync(result.jars[0])
+  fs.writeFileSync(result.jars[0] + '.sha256', '0'.repeat(64))
+  env.BS_DEPS_OFFLINE = '0'
+  fallback(call(), /pinned SHA-256 mismatch/)
+  assert.equal(fs.existsSync(result.jars[0]), false)
+  fallback(declare('implementation "org.jspecify:jspecify:1.0.0"'), /Gradle module metadata/)
 })
 
 test('trusted generated Android app builds online then offline with both dependencies in dex',
   { skip: process.env.BS_DEPS_APK !== '1' }, t => {
     const { call, script, root, env } = fixture(t)
     env.BS_DEPS_OFFLINE = '0'
+    env.BS_GRADLE = '/usr/bin/false'
     const created = call('builder', 'create', { root, name: 'Example', package: 'com.example.app', language: 'java' })
     assert.equal(created.ok, true, JSON.stringify(created))
     fs.appendFileSync(script, `\ndependencies { ${hamcrest} }\n`)
@@ -199,7 +209,8 @@ test('trusted generated Android app builds online then offline with both depende
       assert.equal(result.ok, true, result.log)
       assert.match(result.log, offline === '0' ? /Downloaded/ : /Cache hit/)
       const dex = execFileSync('unzip', ['-p', result.apk, 'classes.dex'], { maxBuffer: 64 << 20 })
-      assert.ok(dex.includes('Lorg/hamcrest/Matchers;'))
-      assert.ok(dex.includes('Lorg/hamcrest/Matcher;'))
+      // Use classes the app never references to verify actual inclusion.
+      assert.ok(dex.includes('Lorg/hamcrest/collection/IsMapContaining;'))
+      assert.ok(dex.includes('Lorg/hamcrest/MatcherAssert;'))
     }
   })
