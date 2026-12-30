@@ -65,6 +65,20 @@ fn same_name(s: &[u8], first: usize, second: usize, end: usize) -> bool {
     true
 }
 
+// Link names sharing a bucket. Offsets before the current opening tag
+// belong to an earlier element and terminate the chain immediately.
+struct Attribute { offset: usize, previous: usize }
+
+fn bucket(s: &[u8], start: usize, end: usize) -> usize {
+    let mut h: usize = 0;
+    let mut i = start;
+    while i < end {
+        h = (h * 131 + s[i] as usize) % 256;
+        i += 1;
+    }
+    h
+}
+
 fn entity(s: &[u8], pos: usize) -> usize {
     let mut i = pos + 1;
     if at(s, i) == 35 {
@@ -72,12 +86,20 @@ fn entity(s: &[u8], pos: usize) -> usize {
         let hex = at(s, i) == 120;
         if hex { i += 1; }
         let start = i;
+        let mut cp: i32 = 0;
+        let base: i32 = if hex { 16 } else { 10 };
         while i < s.len() {
-            let c = s[i];
-            if !((c >= 48 && c <= 57) || (hex && ((c >= 65 && c <= 70) || (c >= 97 && c <= 102)))) { break; }
+            let c = s[i] as i32;
+            if c >= 48 && c <= 57 { cp = cp * base + c - 48; }
+            else if hex && c >= 65 && c <= 70 { cp = cp * base + c - 55; }
+            else if hex && c >= 97 && c <= 102 { cp = cp * base + c - 87; }
+            else { break; }
+            if cp > 1114111 { return pos; }
             i += 1;
         }
         if i == start || at(s, i) != 59 { return pos; }
+        if cp < 32 && cp != 9 && cp != 10 && cp != 13 { return pos; }
+        if (cp >= 55296 && cp <= 57343) || cp == 65534 || cp == 65535 { return pos; }
         return i + 1;
     }
     if matches(s, i, "amp;") { return i + 4; }
@@ -87,7 +109,8 @@ fn entity(s: &[u8], pos: usize) -> usize {
 }
 
 fn encoding(s: &[u8], start: usize, end: usize) -> bool {
-    let mut i = find(s, start, "encoding");
+    let mut i = start;
+    while i < end && !(s[i] == 101 && matches(s, i, "encoding")) { i += 1; }
     if i >= end { return true; }
     i = space(s, i + 8);
     if at(s, i) != 61 { return false; }
@@ -107,7 +130,8 @@ fn encoding(s: &[u8], start: usize, end: usize) -> bool {
 
 pub fn validate(s: &[u8]) -> Problem {
     let mut tags: Vec<usize> = Vec.new();
-    let mut attrs: Vec<usize> = Vec.new();
+    let mut attrs: Vec<Attribute> = Vec.new();
+    let mut heads = [0usize; 256];
     let mut depth: usize = 0;
     let mut root = false;
     let mut i: usize = 0;
@@ -171,7 +195,6 @@ pub fn validate(s: &[u8]) -> Problem {
         else { tags[depth] = i; }
         depth += 1;
         i = end;
-        let mut count: usize = 0;
         loop {
             let previous = i;
             i = space(s, i);
@@ -179,14 +202,14 @@ pub fn validate(s: &[u8]) -> Problem {
             if at(s, i) == 47 && at(s, i + 1) == 62 { depth -= 1; i += 2; break; }
             let key = name_end(s, i);
             if previous == i || key == i { return issue(i, "Expected attribute or >"); }
-            let mut k: usize = 0;
-            while k < count {
-                if same_name(s, attrs[k], i, key) { return issue(i, "Duplicate attribute"); }
-                k += 1;
+            let slot = bucket(s, i, key);
+            let mut k = heads[slot];
+            while k > 0 && attrs[k - 1].offset > start {
+                if same_name(s, attrs[k - 1].offset, i, key) { return issue(i, "Duplicate attribute"); }
+                k = attrs[k - 1].previous;
             }
-            if count == attrs.len() { attrs.push(i); }
-            else { attrs[count] = i; }
-            count += 1;
+            attrs.push(Attribute { offset: i, previous: heads[slot] });
+            heads[slot] = attrs.len();
             i = space(s, key);
             if at(s, i) != 61 { return issue(i, "Expected ="); }
             i = space(s, i + 1);
@@ -195,6 +218,7 @@ pub fn validate(s: &[u8]) -> Problem {
             i += 1;
             while i < s.len() && s[i] != quote {
                 if s[i] == 60 { return issue(i, "Unexpected < in attribute"); }
+                if s[i] < 32 && s[i] != 9 && s[i] != 10 && s[i] != 13 { return issue(i, "Invalid XML character"); }
                 if s[i] == 38 {
                     let next = entity(s, i);
                     if next == i { return issue(i, "Invalid or unknown XML entity"); }

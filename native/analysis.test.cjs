@@ -135,3 +135,14 @@ test('index validates malformed, oversized and non-text sources', t => {
   assert.match(error.message, /Invalid XML/)
   assert.equal(error.column, 7)
 })
+
+test('XML numeric characters and duplicate attribute scopes', () => {
+  const analyze = text => call('analyze', { path: 'activity.xml', text })
+  for (const entity of ['&#0;', '&#xD800;', '&#x110000;', '&#9999999999999;']) {
+    assert.ok(analyze('<x>' + entity + '</x>').diagnostics.length)
+  }
+  assert.deepEqual(analyze('<x a="&#x1F33B;"><y a="&#65;"/></x>').diagnostics, [])
+  const attrs = Array.from({ length: 1024 }, (_, i) => ' a' + i + '="v"').join('')
+  assert.deepEqual(analyze('<x' + attrs + '/>').diagnostics, [])
+  assert.equal(analyze('<x' + attrs + ' a0="v"/>').diagnostics[0].message, 'Duplicate attribute')
+})

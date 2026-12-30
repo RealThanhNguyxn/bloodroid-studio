@@ -110,6 +110,7 @@ fn dispatch(op: &str, request: &str) -> &str {
 
 fn main() -> i32 {
     let request = json.read();
-    println_str(dispatch(args_get(1), request));
+    let op = if args_count() >= 2 { args_get(1) } else { "" };
+    if !sys.write_fd(1, dispatch(op, request)) { return 1; }
     0
 }
