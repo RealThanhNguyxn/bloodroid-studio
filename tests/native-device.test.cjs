@@ -47,7 +47,7 @@ function fixture(t) {
         if (env.STREAM) setTimeout(()=>{},15000)
       } else if (cmd==='forward --list') {
         if (env.EXISTING || require('node:fs').existsSync(env.MAPPING))
-          console.log(args[1]+' tcp:'+env.PORT+' jdwp:123')
+          console.log(args[1]+' tcp:'+env.PORT+' jdwp:'+(require('node:fs').existsSync(env.MAPPING+'.rebound')?'456':'123'))
       } else if (cmd==='forward --no-rebind tcp:0 jdwp:123') {
         require('node:fs').writeFileSync(env.MAPPING,'owned')
         console.log(env.PORT)
@@ -314,7 +314,36 @@ test('router refresh finds newly added standalone Mac ADB and an emulator in ano
   }
   assert.ok(events().every(row=>row.args.join(' ')==='devices -l'))
 })
-test('failed JDB startup releases its new forward and reports the launch error',async t=>{
+
+test('unexpected guest debugger disconnect preserves a port reassigned to another PID',async t=>{
+  const {join,env,executable,call,events,actions}=fixture(t)
+  fs.mkdirSync(join('guest'))
+  const sock=net.createServer()
+  sock.listen(join('guest/guest-adb.sock'))
+  await once(sock,'listening')
+  t.after(()=>sock.close())
+  env.PHONES='127.0.0.1:15555 device'
+  env.PORT='41419'
+  env.MAPPING=join('forward')
+  executable('jdb', "process.stdin.once('data',()=>process.exit(1))")
+  try {
+    const start=call('execute',{action:'debug',serial:'@studio'})
+    assert.equal(start.ok,true,start.log)
+    fs.writeFileSync(env.MAPPING+'.rebound','')
+    call('debug',{command:'threads'})
+    for (let i=0;i<100 && call('debug',{command:''}).active;i++) await delay(50)
+    assert.equal(call('debug',{command:''}).active,false)
+    assert.ok(call('close').ok)
+    assert.equal(actions().filter(args=>args[3]==='--list').length,2)
+    assert.ok(!actions().some(args=>args[3]==='--remove'))
+    for (const event of events()) {
+      assert.equal(event.socket,'localfilesystem:./guest-adb.sock')
+      assert.equal(event.cwd,fs.realpathSync(join('guest')))
+    }
+  } finally {call('close')}
+})
+
+test('failed JDB startup releases its new forward and reports the launch error',t=>{
   const {call,join,env,executable}=fixture(t)
   env.MAPPING=join('forward')
   env.PORT='57321'
