@@ -409,8 +409,8 @@ fn fetch(url: &str, path: &str, pin: &str, limit: i32, deadline: i64) -> &str {
     let sha = digest("",file.body,false);
     let check = if legacy { digest("",file.body,true) } else { sha };
     if !hash_text(sha,64) || !str_eq(check,expected) { return "!Central checksum mismatch"; }
-    if sys.exists(pin) && !str_eq(sys.read(pin,65),sha) { return "!pinned SHA-256 mismatch"; }
-    if !sys.atomic(pin,sha) || !sys.atomic(path,file.body) { return "!cannot write dependency cache"; }
+    if !sys.create(pin,sha) && !str_eq(sys.read(pin,65),sha) { return "!pinned SHA-256 mismatch"; }
+    if !sys.atomic(path,file.body) { return "!cannot write dependency cache"; }
     ""
 }
 
@@ -439,4 +439,129 @@ fn cached(dir: &str, coord: &str, ext: &str, deadline: i64, log: &mut String) ->
     }
     log.push_str(json.cat(coord,ext,"\n"));
     path
+}
+
+// The direct builder dexes classes only. Avoid silently dropping Java
+// resources, service providers, native code or version-specific classes.
+fn class_jar(path: &str) -> bool {
+    let mut args: Vec<&str> = Vec.new();
+    args.push("/usr/bin/unzip");
+    args.push("-Z1");
+    args.push(path);
+    let list = sys.run(&args,"","",5000,1048576);
+    if list.code != 0 || list.truncated { return false; }
+    let mut i: usize = 0;
+    let mut classes = false;
+    let mut manifest = false;
+    while i < list.out.as_bytes().len() {
+        let end = seek(list.out,i,10);
+        let entry = json.slice(list.out,i,end);
+        i = end+1;
+        if entry.contains("..") || entry.starts_with("/") || entry.contains("\\") { return false; }
+        if entry.ends_with("/") { continue; }
+        if str_eq(entry,"META-INF/MANIFEST.MF") { manifest = true; continue; }
+        // A Java module descriptor does not supply alternative bytecode.
+        if str_eq(entry,"META-INF/versions/9/module-info.class") || str_eq(entry,"module-info.class") { continue; }
+        if entry.ends_with(".class") {
+            if entry.starts_with("META-INF/") { return false; }
+            classes = true;
+            continue;
+        }
+        if entry.starts_with("META-INF/maven/") && (entry.ends_with("/pom.xml") || entry.ends_with("/pom.properties")) { continue; }
+        if entry.starts_with("META-INF/LICENSE") || entry.starts_with("META-INF/NOTICE") ||
+            str_eq(entry,"LICENSE.txt") || str_eq(entry,"LICENSE") || str_eq(entry,"NOTICE") { continue; }
+        return false;
+    }
+    if manifest {
+        let mut read: Vec<&str> = Vec.new();
+        read.push("/usr/bin/unzip");
+        read.push("-p");
+        read.push(path);
+        read.push("META-INF/MANIFEST.MF");
+        let info = sys.run(&read,"","",5000,65536);
+        if info.code != 0 || info.truncated { return false; }
+        // javac can follow Class-Path references outside the verified graph.
+        let mut lower = String.new();
+        let mut j: usize = 0;
+        while j < info.out.as_bytes().len() {
+            let c = byte(info.out,j);
+            if upper(c) { lower.push((c+32) as char); }
+            else { lower.push(c as char); }
+            j += 1;
+        }
+        if lower.as_str().contains("class-path:") { return false; }
+    }
+    classes
+}
+
+fn fallback(reason: &str) -> &str {
+    let log = json.cat("Maven Central: ",reason,". Use Gradle for this build.\n");
+    json.cat("{\"ok\":false,\"jars\":[],\"log\":",json.quote(log),"}")
+}
+
+fn resolve() -> &str {
+    let root = sys.env("BS_PROJECT");
+    let data = sys.env("BS_DATA");
+    if !root.starts_with("/") || !data.starts_with("/") || data.contains(":") || sys.is_link(data) {
+        return fallback("invalid project or cache root");
+    }
+    let app = sys.join(root,"app");
+    let groovy = sys.join(app,"build.gradle");
+    let kts = sys.join(app,"build.gradle.kts");
+    if sys.is_link(app) || sys.is_link(groovy) || sys.is_link(kts) || sys.exists(groovy) == sys.exists(kts) {
+        return fallback("expected one plain app Gradle script");
+    }
+    let kotlin = sys.is_file(kts);
+    let script = if kotlin { kts } else { groovy };
+    let mut queue: Vec<&str> = Vec.new();
+    if !declarations(sys.read(script,65536),&mut queue,kotlin) {
+        return fallback("expected literal implementation JARs with unambiguous pinned group:artifact:version");
+    }
+    let dir = sys.join(data,"maven-v1");
+    if sys.is_link(dir) || !sys.mkdirs(dir) { return fallback("unsafe or unavailable dependency cache"); }
+    sys.setenv("UNZIP","");
+    sys.setenv("UNZIPOPT","");
+    sys.setenv("ZIPINFO","");
+    sys.setenv("ZIPINFOOPT","");
+    let deadline = sys.now_ms()+60000;
+    let mut log = String.new();
+    log.push_str("Maven Central\n");
+    let mut i: usize = 0;
+    while i < queue.len() {
+        let mut coord = queue[i];
+        let mut depth: usize = 0;
+        while str_len(coord) > 0 {
+            if depth > 4 { return fallback("parent POM chain too deep"); }
+            let pom = cached(dir,coord,".pom",deadline,&mut log);
+            if pom.starts_with("!") { return fallback(json.cat(coord," ",pom)); }
+            let next = model(sys.read(pom,524288),coord,depth > 0,&mut queue);
+            if next.starts_with("!") { return fallback(json.cat(coord," ",next)); }
+            coord = next;
+            depth += 1;
+        }
+        i += 1;
+    }
+
+    // Do not download any JAR until the entire POM graph is supported.
+    let mut out = String.new();
+    out.push_str("{\"ok\":true,\"jars\":[");
+    i = 0;
+    while i < queue.len() {
+        let path = cached(dir,queue[i],".jar",deadline,&mut log);
+        if path.starts_with("!") { return fallback(json.cat(queue[i]," ",path)); }
+        if !class_jar(path) { return fallback(str_concat(queue[i]," has unsupported JAR contents or unzip is unavailable")); }
+        if i > 0 { out.push(44 as char); }
+        out.push_str(json.quote(path));
+        i += 1;
+    }
+    out.push_str("],\"log\":");
+    out.push_str(json.quote(log.as_str()));
+    out.push_str("}");
+    out.as_str()
+}
+
+fn main() -> i32 {
+    if !str_eq(args_get(1),"resolve") { println_str(fallback("expected resolve")); return 0; }
+    println_str(resolve());
+    0
 }
