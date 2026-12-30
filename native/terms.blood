@@ -127,3 +127,95 @@ fn agreements(component: &str) -> &str {
     if str_eq(component, "adb") { return platform_terms(); }
     sdk_terms()
 }
+
+bridge "C" ReviewOS {
+    fn getentropy(buf: *mut u8, size: usize) -> i32;
+    fn time(dst: *mut i64) -> i64;
+}
+
+fn now() -> i64 {
+    let mut value: i64 = 0;
+    ReviewOS.time(&mut value as *mut i64)
+}
+
+fn new_token() -> &str {
+    let mut bytes = [0u8; 32];
+    if ReviewOS.getentropy(&mut bytes as *mut u8, 32) != 0 { return ""; }
+    let hex = "0123456789abcdef".as_bytes();
+    let mut token = String.new();
+    for i in 0..32 {
+        let n = bytes[i] as usize;
+        token.push(hex[n / 16] as char);
+        token.push(hex[n % 16] as char);
+    }
+    token.as_str()
+}
+
+fn active_token(path: &str) -> &str {
+    let token = sys.read(path, 65);
+    if str_len(token) != 64 { return ""; }
+    for i in 0..64 {
+        let c = token.as_bytes()[i];
+        if !(c >= 48 && c <= 57) && !(c >= 97 && c <= 102) { return ""; }
+    }
+    token
+}
+
+fn session() -> &str {
+    let path = sys.env("BS_SESSION");
+    if !path.starts_with("/") || sys.is_link(path) || !sys.is_dir(path) { return ""; }
+    path
+}
+
+pub fn review(component: &str) -> &str {
+    if !supported(component) { return json.error("Unknown license request"); }
+    let dir = session();
+    if str_len(dir) == 0 { return json.error("Missing setup session"); }
+    let text = agreements(component);
+    if str_len(text) == 0 {
+        return json.error("Android terms changed or could not be verified. Check your connection and Studio updates.");
+    }
+
+    // Only the latest review in this window is current. Keep the exact text
+    // private to the session so an install can compare it after refetching.
+    let token = new_token();
+    let issued = now();
+    if str_len(token) == 0 || issued <= 0 { return json.error("Could not create a review token"); }
+    let active = sys.join(dir, "terms.current");
+    let old = active_token(active);
+    let path = sys.join(dir, str_concat("terms.", token));
+    let header = json.cat(component, "\n", i64_to_string(issued));
+    if !sys.atomic(path, json.cat(header, "\n", text)) || !sys.atomic(active, token) {
+        sys.remove(path);
+        return json.error("Could not save the review in this session");
+    }
+    if str_len(old) > 0 { sys.remove(sys.join(dir, str_concat("terms.", old))); }
+    json.cat("{\"text\":", json.quote(text), json.cat(",\"review\":\"", token, "\"}"))
+}
+
+pub fn consume(req: &str) -> bool {
+    if !json.valid(req) || !json.boolval(req, "network") || !json.boolval(req, "acceptDownload") { return false; }
+    let component = json.get(req, "component");
+    if !supported(component) || (!str_eq(component, "adb") && !json.boolval(req, "acceptSDK")) { return false; }
+    let dir = session();
+    if str_len(dir) == 0 { return false; }
+    let active = sys.join(dir, "terms.current");
+    let token = active_token(active);
+    if str_len(token) == 0 || !str_eq(json.field(req, "review"), json.quote(token)) { return false; }
+
+    let path = sys.join(dir, str_concat("terms.", token));
+    let record = sys.read(path, 131072);
+    let prefix = str_concat(component, "\n");
+    if !record.starts_with(prefix) { return false; }
+    let start = str_len(prefix) as usize;
+    let end = find(record, "\n", start);
+    let issued = parse_i64_radix(json.slice(record, start, end), 10);
+    let current = now();
+    if issued <= 0 || current < issued || current - issued >= 900 { return false; }
+
+    // unlink is the atomic claim across one-shot workers. A failed recheck
+    // also spends this token. Never use a path supplied by the request.
+    if !sys.remove(path) || !str_eq(active_token(active), token) { return false; }
+    let fresh = agreements(component);
+    str_len(fresh) > 0 && str_eq(fresh, json.slice(record, end + 1, str_len(record) as usize))
+}
