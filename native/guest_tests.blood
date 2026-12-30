@@ -34,10 +34,14 @@ fn main() -> i32 {
     let start = "{\"action\":\"start\"}";
     let setup = sys.join(path,"tools.pid");
     if !sys.mac() {
+        let guard = sys.join(path,"tools.lock");
+        let lock = sys.lock(guard,true,false);
+        if lock < 0 || !str_eq(json.get(request("virtual",start),"error"),"Wait for setup to finish") { return 7; }
+        sys.unlock(lock);
         if !str_eq(json.get(request("virtual",start),"error"),"Set up the virtual device first") { return 3; }
         if !sys.create(setup,int_to_string(TestProcess.getpid())) ||
            !str_eq(json.get(request("virtual",start),"error"),"Wait for setup to finish") ||
-           !sys.remove(setup) { return 4; }
+           !sys.remove(setup) || !sys.remove(guard) { return 4; }
     }
     if !sys.setenv("BS_OS","mac") ||
        !str_eq(json.get(request("virtual",start),"error"),"The Android-x86 guest requires Linux") ||

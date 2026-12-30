@@ -106,7 +106,6 @@ fn monitor() -> i32 {
 }
 
 fn begin() -> &str {
-    if !linux() { return json.error("The Android-x86 guest requires Linux"); }
     if !sys.exists(session("tools.done")) && sys.alive(pid_file(session("tools.pid"))) {
         return json.error("Wait for setup to finish");
     }
@@ -128,6 +127,16 @@ fn begin() -> &str {
         return json.error("Could not save virtual device state");
     }
     snapshot()
+}
+
+fn start_device() -> &str {
+    if !linux() { return json.error("The Android-x86 guest requires Linux"); }
+    // Setup holds this lock while launching its worker and publishing tools.pid.
+    let setup = sys.lock(session("tools.lock"),true,false);
+    if setup < 0 { return json.error("Wait for setup to finish"); }
+    let result = begin();
+    sys.unlock(setup);
+    result
 }
 
 fn finish(closing: bool) -> &str {
@@ -154,7 +163,7 @@ fn dispatch(op: &str, req: &str) -> &str {
     let lock = sys.lock(session("guest.guard"),true,true);
     if lock < 0 { return json.error("Cannot lock virtual device state"); }
     let result = if closing || str_eq(action,"stop") { finish(closing) }
-        else if str_eq(action,"start") { begin() }
+        else if str_eq(action,"start") { start_device() }
         else { json.error("Invalid device command") };
     sys.unlock(lock);
     result
