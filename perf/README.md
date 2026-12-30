@@ -1,5 +1,49 @@
 # Native performance
 
+## Orbit on Linux
+
+The 0.2.0 Linux package opened the Java editor in **252 ms warm** and used **252 MiB idle PSS**. The three warm starts took 507, 252 and 246 ms. All three are included. Compared with 0.1.0, warm startup and idle memory improved, while cold startup, installed size and the resource index regressed. Idle CPU rose by 0.167 percentage points of one core, about 20 ms extra CPU time over 12 seconds.
+
+We measured the packaged Linux x64 app from revision dfb81d6 (SHA-256 08aed9a6536c274a62a8ed51cdc0d06cb6c1d935444b746a9badbfa7fb8658f3 for the .deb) and Android Studio Rabbit 3, 2026.2.3 Patch 1 (AI-262.10968.63.2623.17261753) sequentially on the same VM. The earlier Bloodroid 0.1.0 comparison used the same machine and Orbit sources. Each desktop timing and usage measurement is a median of three trials. Columns on the right show signed changes in 0.2.0, with each reference as the denominator.
+
+| Metric | Android Studio | 0.1.0 | 0.2.0 | vs Studio | vs 0.1.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Archive bytes | 1,575,850,090 | 99,689,060 | 99,995,324 | -93.65% | +0.31% |
+| Unpacked bytes | 3,748,084,007 | 278,376,302 | 279,489,462 | -92.54% | +0.40% |
+| Warm profile bytes | 370,478,525 | 697,244 | 697,279 | -99.81% | +0.01% |
+| Cache bytes within profile | 357,284,806 | 45,952 | 45,952 | -99.99% | 0.00% |
+| Cold editor, ms | 6,802.78 | 290.24 | 304.60 | -95.52% | +4.95% |
+| Warm editor, ms | 5,263.68 | 286.74 | 251.59 | -95.22% | -12.26% |
+| Idle PSS, MiB | 1,967.23 | 261.34 | 252.15 | -87.18% | -3.52% |
+| Idle CPU, % of one core | 3.832 | 0.417 | 0.583 | -84.78% | +40.01% |
+| Active CPU, % of one core | 64.577 | 5.665 | 5.416 | -91.61% | -4.40% |
+| Cold indexing, ms (different scopes) | 14,070.96 | 9.10 | 23.80 | -99.83% | +161.54% |
+| Warm indexing, ms (different scopes) | 304.88 | 9.50 | 24.10 | -92.10% | +153.68% |
+| Gradle clean, ms | 1,018.78 | 1,031.62 | 1,018.43 | -0.03% | -1.28% |
+| Gradle edit, ms | 804.20 | 804.33 | 788.60 | -1.94% | -1.95% |
+
+**Scope matters.** Android Studio scanned 27,540 files in its first cold scan, including libraries. Bloodroid times the Android resource index request. The scope difference rules out treating the percentage as a comparison of equivalent indexing throughput. Likewise, the Gradle rows measure the same external build with each editor open. These small samples cannot establish a general IDE speed advantage.
+
+### Direct builder
+
+The separate 0.2.0 worker produced a signed APK from the same sources using the standard Java scaffold. It ran with the editor closed, without the custom Gradle tasks. These results include process startup. The full build took **947.82 ms**, the resource edit with DEX reuse **446.76 ms**, and an unchanged APK cache hit **19.20 ms**. Compared with the 0.2.0 external Gradle rows, the first two durations were 6.93% and 43.35% lower. This comparison changes both the build pipeline and the editor state. Every APK passed signature, alignment, package and string checks.
+
+### Packaged analysis worker
+
+The 11 standalone Blood executables totaled 1,440,848 bytes. The 219,896-byte analysis worker ran 31 timed rounds after three warmups on CPU 2, independently of the GUI. Times include process startup and pipe I/O.
+
+| Workload | Median ms | p95 ms |
+| --- | ---: | ---: |
+| Empty Java | 1.18 | 1.75 |
+| Java, 128 methods | 3.03 | 3.13 |
+| XML, 96 views | 3.26 | 3.30 |
+| 256 KiB comment | 2.15 | 2.21 |
+| Project search, 56 hits | 8.11 | 8.20 |
+| 128 layouts, new index session | 13.38 | 13.53 |
+| Same index, cached session | 2.11 | 6.00 |
+
+## Building and measuring the native engine
+
 The standalone build uses the [pinned Blood seed](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) and its runtime sources on Linux x86-64. Set BLOOD_ROOT to that checkout and install LLVM and Clang 18. Run the following from the repository root.
 
 ```sh
@@ -22,7 +66,7 @@ Use the standard Java Orbit project (com.example.orbit, Focus timer) with no cus
 
 ## Packaged Linux comparison
 
-`orbit.json` contains measured baselines from three launches per condition on one Ubuntu 24.04 x86-64 VM (four AMD EPYC 9V74 vCPUs, 31.3 GiB RAM). Android Studio build AI-262.10968.63.2623.17261753 and Bloodroid Studio 0.1.0 ran sequentially on that VM. Warm startup comes from dedicated, frame-confirmed trials. Other warm measurements come from the activity trials. Each unpacked app size is a single observation. The desktop script compares against these saved runs. On different hardware, use the raw samples and remeasure local baselines before drawing comparisons.
+`orbit.json` contains measured baselines from three launches per condition on one Ubuntu 24.04 x86-64 VM (four AMD EPYC 9V74 vCPUs, 31.3 GiB RAM). The studio series is the fresh rerun following the 0.2.0 measurements. The earlierStudio series preserves the original comparison with 0.1.0. For 0.1.0, warm startup comes from dedicated, frame-confirmed trials. Fresh launches measure startup and activity in the same trial. Each unpacked app size is a single observation. The desktop script compares against these saved runs. On different hardware, use the raw samples and remeasure local baselines before drawing comparisons.
 
 Create the Java Orbit template with package `com.example.orbit`. Keep a standard copy for direct builds. For the matched Gradle comparison, use another copy with the same six files in `app/src` (5,575 bytes). The driver checks a combined source hash before running. The Gradle fixture uses Ubuntu's SDK 23, Build Tools 29.0.3 and OpenJDK 17 at the paths in `orbit.gradle`. Install the required tools independently. This is a small offline build without the Android Gradle Plugin. Use a separate debug-only keystore and an already available Gradle 8.9 installation and distribution zip.
 
@@ -66,9 +110,22 @@ sleep 1
 RUNS=3 node perf/desktop.cjs "$work/app" "$ORBIT" "$work/Xvfb_screen0" "$work/results"
 ```
 
-- The driver warms Gradle, then launches a new process for every trial. Cold clears the IDE profile. Warm reuses it. OS file caches and Gradle stay warm. Studio previously retained first-run setup and cleared its IDE cache.
-- Startup ends at the first detected Java package line after selecting MainActivity.java. Five matching rows, a second frame at least 40 ms later and editor text confirm the result. Screen polling is approximately every 15 ms. Previous cold runs used a saved frame check. Small differences can fall within polling noise.
+- The driver warms Gradle, then launches a new process for every trial. Cold clears the IDE profile. Warm reuses it. OS file caches and Gradle stay warm. Studio retained first-run setup and cleared its IDE cache.
+- Startup ends at the first detected Java package line after selecting MainActivity.java. Five matching rows, a second frame at least 40 ms later and editor text confirm the result. Screen polling is approximately every 15 ms. The original 0.1.0 cold runs used a saved frame check. Small differences can fall within polling noise.
 - Indexing times cover different work. Bloodroid measures its initial Android resource index request including IPC. The 0.1.0 baseline used its local HTTP request. Studio diagnostics span the first scan start through the last index activity, including library work (27,540 files scanned cold). Timings can overlap startup.
-- Warm trials settle for 20 s, focus the editor and rest for 2 s. Each 12 s measurement samples process-tree PSS once per second and divides CPU seconds by elapsed seconds (100% is one core). The activity window uses 120 arrow presses at 10 Hz and must end at Java line 41. Shared services outside the tree are excluded.
+- Warm trials settle for 20 s, focus the editor and rest for 2 s. Each 12 s measurement samples process-tree PSS once per second and divides CPU seconds by elapsed seconds (100% is one core). The activity window uses 120 arrow presses at 10 Hz and must end at Java line 41 in Bloodroid. Studio folds imports, so check actual movement in the screenshots. Shared services outside the tree are excluded.
 - With the IDE still open, the driver runs `./gradlew --offline --console=plain clean :app:assembleDebug`, edits the string, then runs the same command without clean. It verifies both APKs outside the timer. The direct builder and Gradle execute different pipelines and are reported separately.
 - Installed bytes come from `du -sb` of the extracted distribution, excluding the SDK, project and Gradle. Profile bytes include the cache subdirectory. The results directory contains raw records, frames and a summary. The signed percentage is 100 × (new median / baseline median − 1). A negative value means a reduction. With only three runs, p95 is the maximum.
+
+### Repeating the Studio half
+
+Use the official Linux distribution with SHA-256 f2f7667e61226e0550d41f3382cd3da68774464b99146d5daa2e744bfda9cad9. Extract it and keep active profiles on the same filesystem as the other IDE. Use the same display dimensions and an identical disposable Gradle Orbit copy. Place the standalone profile in a fresh HOME with XDG_CACHE_HOME, XDG_CONFIG_HOME and XDG_DATA_HOME under it. Copy bin/studio64.vmoptions to STUDIO_VM_OPTIONS, append -Duser.home with that HOME, and set the project's Gradle JVM to the same OpenJDK 17. Complete first-run configuration and Gradle sync outside the timer.
+
+Launch bin/studio with the absolute project directory and MainActivity.java as its two arguments. Capture Date.now() and a monotonic start immediately before spawn. The Studio run used the same display.cjs helpers, with screen.calibrate(660,116) at the first Java line following a successful pilot. Move the disposable profile's cache aside before each cold run. Wait 32 s after the editor appears to capture late index activities. Retain the final cache for warm launches. Apply the warm protocol above, using x=882 and y=322 for editor focus. Save frames before and after activity to check cursor movement. The matched Gradle task runs from the same external environment in both cases.
+
+Run the following on the per-project diagnostic folder below the profile's AndroidStudio2026.2.3 log directory. Supply the epoch milliseconds recorded at launch. Check idea.log for successful cold sync and scan counts. Save diagnostic snapshots before clearing any cache.
+
+
+```sh
+node perf/studio.cjs "$LOG_DIR/indexing-diagnostic/orbit.ID" "$LAUNCH_EPOCH_MS"
+```

@@ -18,9 +18,9 @@ test('compare medians to each saved baseline with the baseline as denominator', 
   const rows = summary(baseline.bloodroid010)
   for (const result of Object.values(rows)) assert.equal(result.bloodroid010.changePct,0)
   assert.equal(rows.warmSeconds.median,0.28673675295431167)
-  assert.equal(rows.warmSeconds.studio.median,5.592315090005286)
-  assert.equal(rows.warmSeconds.studio.changePct.toFixed(3),'-94.873')
-  assert.equal(rows.cleanSeconds.studio.changePct.toFixed(2),'0.74')
+  assert.equal(rows.warmSeconds.studio.median,5.263677921999999)
+  assert.equal(rows.warmSeconds.studio.changePct.toFixed(3),'-94.553')
+  assert.equal(rows.cleanSeconds.studio.changePct.toFixed(2),'1.26')
 })
 
 test('Studio activity interval includes gaps and excludes previous launches', () => {
