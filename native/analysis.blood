@@ -82,7 +82,7 @@ fn analyze(path: &str, text: &str) -> &str {
         }
     }
     if xml {
-        let err = xml_check.validate(data);
+        let err = xml_check.editor(data);
         if str_len(err.message) != 0 {
             coordinates.advance(&mut cur, data, err.offset);
             diagnostic(&mut errors, &cur, err.message);

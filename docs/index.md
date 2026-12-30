@@ -42,8 +42,12 @@ delimiters and unterminated strings or comments. It caps lexical diagnostics
 at 100. XML also receives a structural check for tag nesting, attributes,
 comments, CDATA, entities and supported encodings. The first structural
 error leaves partial navigation results available. The checker rejects DTDs
-and does not load external entities. It does not validate namespaces or
-schemas or implement the full XML specification.
+and does not load external entities. The editor flags unbound element and
+attribute prefixes at the opening tag. Declarations on that tag and its
+ancestors are in scope, and the built-in `xml:` prefix is always available.
+Resource indexing accepts fragments with missing prefix declarations so
+navigation remains available. The checker does not validate namespace URIs
+or schemas or implement the full XML specification.
 
 `search` finds non-overlapping, single-line literal matches. ASCII letters
 ignore case and other characters match exactly. An unsaved buffer, even an
@@ -106,11 +110,11 @@ atomically when it fits within 16 MiB. A missing cache triggers a full scan.
 
 ## Local measurements
 
-The optimized Linux x86-64 executable was 215,800 bytes for all three
+The optimized Linux x86-64 executable was 219,896 bytes for all three
 operations combined. A 512 KiB plain document used about 2.2 MiB peak RSS.
 These are local measurements from a busy shared build host.
 
-With the benchmark command above, the median of 31 runs included process
+The timings below predate the editor prefix check. The 31 runs included process
 launch, JSON input and output, and exit. The project had 128 layouts and
 one Java file. The cold case cleared the session cache before each run.
 

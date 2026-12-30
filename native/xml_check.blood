@@ -128,7 +128,30 @@ fn encoding(s: &[u8], start: usize, end: usize) -> bool {
     str_eq(value.as_str(), "utf-8") || str_eq(value.as_str(), "utf8") || str_eq(value.as_str(), "us-ascii")
 }
 
-pub fn validate(s: &[u8]) -> Problem {
+// Only the editor checks prefixes. The resource scanner also accepts
+// fragments without the surrounding namespace declarations.
+struct Binding { name: usize, depth: usize }
+
+fn bound(s: &[u8], name: usize, bindings: &Vec<Binding>, count: usize) -> bool {
+    let end = name_end(s, name);
+    let mut colon = name;
+    while colon < end && s[colon] != 58 { colon += 1; }
+    if colon == end || matches(s, name, "xml:") { return true; }
+    let mut i = count;
+    while i > 0 {
+        i -= 1;
+        if same_name(s, bindings[i].name, name, colon) { return true; }
+    }
+    false
+}
+
+pub fn validate(s: &[u8]) -> Problem { check(s, false) }
+
+pub fn editor(s: &[u8]) -> Problem { check(s, true) }
+
+fn check(s: &[u8], namespaces: bool) -> Problem {
+    let mut bindings: Vec<Binding> = Vec.new();
+    let mut count: usize = 0;
     let mut tags: Vec<usize> = Vec.new();
     let mut attrs: Vec<Attribute> = Vec.new();
     let mut heads = [0usize; 256];
@@ -193,7 +216,10 @@ pub fn validate(s: &[u8]) -> Problem {
         root = true;
         if depth == tags.len() { tags.push(i); }
         else { tags[depth] = i; }
+        // Previous siblings and their descendants are out of scope.
+        while count > 0 && bindings[count - 1].depth > depth { count -= 1; }
         depth += 1;
+        let first = attrs.len();
         i = end;
         loop {
             let previous = i;
@@ -202,6 +228,7 @@ pub fn validate(s: &[u8]) -> Problem {
             if at(s, i) == 47 && at(s, i + 1) == 62 { depth -= 1; i += 2; break; }
             let key = name_end(s, i);
             if previous == i || key == i { return issue(i, "Expected attribute or >"); }
+            let attr = i;
             let slot = bucket(s, i, key);
             let mut k = heads[slot];
             while k > 0 && attrs[k - 1].offset > start {
@@ -216,6 +243,13 @@ pub fn validate(s: &[u8]) -> Problem {
             let quote = at(s, i);
             if quote != 34 && quote != 39 { return issue(i, "Expected quoted attribute"); }
             i += 1;
+            if namespaces && matches(s, attr, "xmlns:") {
+                if at(s, i) == quote { return issue(start, "must not undeclare prefix"); }
+                let binding = Binding { name: attr + 6, depth };
+                if count == bindings.len() { bindings.push(binding); }
+                else { bindings[count] = binding; }
+                count += 1;
+            }
             while i < s.len() && s[i] != quote {
                 if s[i] == 60 { return issue(i, "Unexpected < in attribute"); }
                 if s[i] < 32 && s[i] != 9 && s[i] != 10 && s[i] != 13 { return issue(i, "Invalid XML character"); }
@@ -227,6 +261,18 @@ pub fn validate(s: &[u8]) -> Problem {
             }
             if i >= s.len() { return issue(start, "Unclosed XML attribute"); }
             i += 1;
+        }
+        // A declaration applies to the entire start tag regardless of order.
+        if namespaces {
+            if !bound(s, start + 1, &bindings, count) { return issue(start, "unbound prefix"); }
+            let mut a = first;
+            while a < attrs.len() {
+                let attr = attrs[a].offset;
+                if !matches(s, attr, "xmlns:") && !bound(s, attr, &bindings, count) {
+                    return issue(start, "unbound prefix");
+                }
+                a += 1;
+            }
         }
     }
     if !root || depth > 0 { return issue(s.len(), "Missing or unclosed XML element"); }

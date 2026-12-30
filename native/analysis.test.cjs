@@ -165,3 +165,32 @@ test('index keeps stamps aligned across ignored files, binary resources and repl
   write('B.java', 'int title = R.string.other;')
   assert.deepEqual(run('index').diagnostics, [])
 })
+
+test('editor XML prefixes follow element scope and declaration order', () => {
+  const analyze = text => call('analyze', { path: 'layout.xml', text })
+  for (const xml of [
+    '<View android:layout_width="wrap_content" xmlns:android="urn:android"/>',
+    '<ui:View ui:name="title" xmlns:ui="urn:ui"/>',
+    '<root xmlns:ui="urn:ui"><child><ui:View ui:name="x"/></child><ui:View/></root>',
+    '<root xmlns:ui="urn:one"><child xmlns:ui="urn:two"/><ui:View/></root>',
+    '<root xml:lang="en"><View xml:space="preserve"/></root>'
+  ]) assert.deepEqual(analyze(xml).diagnostics, [], xml)
+
+  const broken = analyze('<root>\n  😀<View android:layout_width="wrap_content"/></root>')
+  assert.deepEqual(broken.diagnostics, [{ line: 2, column: 5, message: 'unbound prefix' }])
+  assert.ok(broken.symbols.some(s => s.name === 'View'))
+  for (const xml of [
+    '<ui:View/>',
+    '<root xmlns="urn:ui"><ui:View/></root>',
+    '<root><x xmlns:ui="urn:ui"/><ui:View/></root>',
+    '<root><x xmlns:ui="urn:ui"><ui:View/></x><y ui:name="x"/></root>'
+  ]) assert.equal(analyze(xml).diagnostics[0].message, 'unbound prefix', xml)
+})
+
+test('resource navigation tolerates XML fragments with missing prefix bindings', t => {
+  const { write, run } = workspace(t)
+  write('res/layout/page.xml', '<View android:id="@+id/header"/>')
+  const result = run('index')
+  assert.deepEqual(result.diagnostics, [])
+  assert.deepEqual(result.symbols.map(s => s.name), ['@layout/page', '@id/header'])
+})
