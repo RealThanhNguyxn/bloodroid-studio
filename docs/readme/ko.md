@@ -1,0 +1,101 @@
+# <img src="../../web/mark.svg" width="32" alt=""> Bloodroid Studio
+
+**한국어** · [English][en] · **[전체 21개 언어][languages]**
+
+Bloodroid Studio는 Android 개발용 데스크톱 IDE입니다. 샌드박스에서 실행되는 Electron 인터페이스가 Blood로 작성된 네이티브 백엔드에 연결됩니다.
+
+Android SDK가 없어도 오프라인에서 Java, Kotlin, XML 파일을 편집하고 저장하지 않은 변경 사항까지 검색할 수 있습니다. 진단 결과를 확인하고 레이아웃을 미리 볼 수도 있습니다.
+
+## 0.2.0 다운로드
+
+| 플랫폼 | 다운로드 | 설치 방법 |
+| --- | --- | --- |
+| Ubuntu 24.04 · amd64 | [`bloodroid-studio_0.2.0_amd64.deb`][ubuntu]<br>95.4 MiB | [App Center][install]에서 패키지를 엽니다. Ubuntu가 Java 예제 프로젝트를 오프라인으로 빌드하는 데 필요한 도구를 설치합니다. |
+| macOS 13+ · Apple Silicon | [`Bloodroid-Studio-0.2.0-arm64.tar.xz`][mac-arm]<br>79.9 MiB | 압축을 푼 다음 **Bloodroid Studio.app**을 Applications 폴더로 드래그합니다. |
+| macOS 13+ · Intel | [`Bloodroid-Studio-0.2.0-x64.tar.xz`][mac-intel]<br>88.6 MiB | 압축을 푼 다음 **Bloodroid Studio.app**을 Applications 폴더로 드래그합니다. |
+| Windows · x64 · 포터블 | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | `C:\Bloodroid`처럼 ASCII 문자로만 구성된 짧은 로컬 경로에 압축 파일 전체를 풉니다. 프로젝트 경로에도 ASCII 문자만 사용하세요. `Bloodroid Studio.exe`를 실행합니다. |
+
+[SHA256SUMS][checksums] · [소스 코드(ZIP)][source]
+
+**미리 보기 버전 사용 시 주의 사항**　[macOS 앱][mac]은 임시 서명(ad hoc)만 있고 Apple의 공증을 받지 않아 Gatekeeper가 실행을 차단할 수 있습니다. Windows 버전은 서명되지 않았으며 Wine에서만 테스트했습니다. 신뢰할 수 있는 빌드만 여세요.
+
+![Orbit의 XML 레이아웃을 편집하는 화면과 오른쪽에 표시된 실시간 미리 보기][workspace]
+
+## 벤치마크
+
+동일한 Ubuntu 24.04 x64 가상 머신에서 Bloodroid Studio 0.2.0과 Android Studio Rabbit 3 (2026.2.3 Patch 1)을 한 번에 하나씩 실행해 소규모 Java 앱인 Orbit을 열었습니다. 압축을 푼 후의 크기는 한 번만 측정했고, 나머지 수치는 세 번 측정한 결과의 중앙값입니다.
+
+| 측정 항목 | Bloodroid Studio | Android Studio | Android Studio 대비 변화율 |
+| --- | ---: | ---: | ---: |
+| Java 편집기 준비 시간(웜 스타트) | 251.59 ms | 5,263.68 ms | −95.22% |
+| Java 편집기 준비 시간(콜드 스타트) | 304.60 ms | 6,802.78 ms | −95.52% |
+| 유휴 상태의 메모리 사용량(PSS) | 252.15 MiB | 1,967.23 MiB | −87.18% |
+| 커서 이동 중 CPU 사용률(코어 하나 기준) | 5.416% | 64.577% | −91.61% |
+| 압축 해제 후 크기(IDE만 포함) | 279.49 MB | 3,748.08 MB | −92.54% |
+| Gradle 클린 빌드 | 1,018.43 ms | 1,018.78 ms | −0.03% |
+
+콜드 스타트 측정 시 IDE 프로필이나 캐시를 초기화하고 운영체제 캐시는 그대로 유지했습니다. 압축 해제 후 크기에는 SDK, Gradle, 프로젝트가 포함되지 않습니다.
+
+**Gradle 빌드 시간은 거의 같았습니다.** 각 IDE를 하나씩 열어 둔 상태에서 Android Gradle 플러그인 없이 IDE 외부에서 동일한 오프라인 빌드를 실행했습니다. 소규모 프로젝트 하나만 테스트했으므로 대규모 앱에서는 결과가 다를 수 있습니다.
+
+[측정 방법 및 결과][perf] · [원시 데이터(JSON)][data] · [검증 결과 및 한계][verification]
+
+## 첫 앱 실행하기
+
+1. **New project**를 선택해 빈 폴더에 Java 또는 Kotlin으로 타이머 앱을 만듭니다. 기존 폴더에서 작업하려면 **Open project**를 선택합니다.
+2. **Manage tools** 또는 **Studio setup**을 엽니다. **Java & XML** 또는 **Kotlin & XML**을 선택하고 누락된 도구와 SDK 약관을 확인합니다. 기기 연결에는 ADB를 사용합니다. 빌드하려면 [JDK와 Android SDK][setup]도 필요합니다.
+3. `app/src/main/res/layout/activity_main.xml`을 편집합니다. [미리 보기][preview]는 Android에서 실제로 렌더링되는 화면과 다를 수 있으므로 기기에서 결과를 확인하세요.
+4. **Build**를 선택합니다. 직접 검토한 프로젝트만 신뢰하세요. 빌드 스크립트는 사용자의 권한으로 명령을 실행할 수 있습니다. 서명된 디버그 APK는 `app/build/outputs/apk/debug/`에 생성됩니다.
+5. USB 디버깅을 켜고 신뢰할 수 있는 컴퓨터의 연결을 허용하거나 가상 기기를 시작합니다. 대상 기기를 선택한 후 **Run**을 누릅니다. 로그를 보려면 **Logcat**을, Java 중단점을 설정하려면 **Debug**를 사용합니다.
+
+[편집기 단축키][editor] · [USB 설정][usb] · [기기 및 디버깅][devices]
+
+## 지원하는 프로젝트 유형
+
+- Studio에서 생성한 단일 모듈 프로젝트에 표준 스크립트를 사용하면 [Blood 빌더][build]로 **직접 빌드**할 수 있습니다. 로컬 클래스 JAR 파일과 [일부 Maven Central 종속 항목][deps]을 지원합니다.
+- 프로젝트에 Gradle Wrapper가 있으면 **Gradle**을 우선 사용합니다. Wrapper 없이 맞춤 빌드를 하려면 **Gradle compatibility**를 설치하세요. Studio는 `:app:assembleDebug`를 실행하고 표준 출력 경로에서 디버그 APK를 찾습니다. 다른 모듈이나 제품 버전(flavor)을 사용하거나 출력 파일 이름을 변경한 경우 별도의 Gradle 빌드 절차가 필요할 수 있습니다.
+
+## Studio 빌드 및 테스트
+
+Linux x86-64에 Git, Node.js 22.12+, npm, Clang과 LLVM 버전 18, GNU coreutils, awk, 링커 및 표준 빌드 도구를 설치합니다. Electron에 필요한 라이브러리가 설치되어 있고 Chromium 샌드박스를 지원하는 그래픽 데스크톱 환경을 사용하세요. 빌드 시 [지정된 버전의 Blood 도구 모음][blood]을 가져옵니다. `BLOOD_ROOT`가 해당 버전을 체크아웃한 디렉터리를 가리키면 그 복사본을 사용합니다.
+
+```sh
+npm ci
+npm run build:native
+npm start
+```
+
+Studio를 닫은 후 저장소 루트에서 테스트를 실행합니다.
+
+```sh
+npm test
+npm run test:desktop
+```
+
+[테스트 사전 요구 사항][tests] · [데스크톱 앱 아키텍처 및 패키징][desktop] · [네이티브 라우터][router]
+
+[en]: ../../README.md
+[languages]: ../languages.md
+[install]: ../installer.md
+[mac]: ../../packaging/macos/README.md
+[workspace]: ../workspace.png
+[perf]: ../../perf/README.md
+[data]: ../../perf/orbit.json
+[verification]: ../verification.md
+[setup]: ../setup.md
+[preview]: ../preview.md
+[editor]: ../editor.md
+[usb]: ../devices.md#connect-a-phone-over-usb
+[devices]: ../devices.md
+[build]: ../android-build.md
+[deps]: ../dependencies.md
+[blood]: https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2
+[tests]: ../../tests/README.md
+[desktop]: ../electron.md
+[router]: ../../native/router.blood
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/bloodroid-studio_0.2.0_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-x64.tar.xz
+[windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
