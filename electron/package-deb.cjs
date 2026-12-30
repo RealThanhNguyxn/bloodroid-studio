@@ -6,7 +6,8 @@ const { stage } = require('./package-linux.cjs')
 const { name, version } = require('../package.json')
 
 const depends = [
-  'openjdk-17-jdk-headless', 'android-sdk-build-tools',
+  // apksigner needs a full JRE. Select 17 before Ubuntu adds a second JVM.
+  'openjdk-17-jdk-headless', 'openjdk-17-jre', 'android-sdk-build-tools',
   'android-sdk-platform-23', 'dalvik-exchange', 'adb', 'qemu-system-x86',
   'e2fsprogs', 'coreutils', 'curl', 'unzip', 'ca-certificates',
   'libgtk-3-0t64', 'libnss3', 'libgbm1', 'libasound2t64', 'libcups2t64',

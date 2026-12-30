@@ -31,7 +31,7 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   assert.match(control, /^Architecture: amd64$/m)
   const deps = control.split('Depends: ')[1].split('\n')[0].split(', ')
   for (const dep of ['android-sdk-platform-23', 'dalvik-exchange',
-    'openjdk-17-jdk-headless', 'android-sdk-build-tools', 'adb', 'qemu-system-x86',
+    'openjdk-17-jdk-headless', 'openjdk-17-jre', 'android-sdk-build-tools', 'adb', 'qemu-system-x86',
     'e2fsprogs', 'curl', 'unzip', 'ca-certificates']) assert.ok(deps.includes(dep), dep)
 
   assert.ok(fs.existsSync(path.join(app, 'resources/Notices/Blood-MIT')))
