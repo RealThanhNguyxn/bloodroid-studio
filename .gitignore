@@ -1,0 +1,6 @@
+build/
+.tools/
+__pycache__/
+projects/
+node_modules/
+dist/

@@ -1,0 +1,77 @@
+// Native Ubuntu 24.04 package. No npm dependencies or install-time scripts.
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
+const { stage } = require('./package-linux.cjs')
+const { name, version } = require('../package.json')
+
+const depends = [
+  'python3 (>= 3.10)', 'openjdk-17-jdk-headless', 'android-sdk-build-tools',
+  'android-sdk-platform-23', 'dalvik-exchange', 'adb', 'qemu-system-x86',
+  'e2fsprogs', 'coreutils', 'curl', 'unzip', 'ca-certificates',
+  'libgtk-3-0t64', 'libnss3', 'libgbm1', 'libasound2t64', 'libcups2t64',
+  'libxkbcommon0', 'libatspi2.0-0t64', 'libx11-6', 'libxcomposite1', 'libxdamage1',
+  'libxfixes3', 'libxrandr2', 'libxext6', 'libxcb1', 'libudev1', 'fonts-dejavu-core'
+]
+
+function prepare(root, runtime, target) {
+  const app = path.join(target, 'opt', name)
+  stage(root, runtime, app, { installer: true })
+  // dpkg-deb records root ownership. Keep the helper and all its parents
+  // unwritable by other users even if the build tree used a shared umask.
+  for (const file of ['', ...fs.readdirSync(app, { recursive: true })]) {
+    const dest = path.join(app, file)
+    const info = fs.lstatSync(dest)
+    if (info.isSymbolicLink()) throw new Error(`Unexpected link in runtime: ${file}`)
+    fs.chmodSync(dest, info.isDirectory() || (info.mode & 0o111) ? 0o755 : 0o644)
+  }
+  fs.chmodSync(path.join(app, 'chrome-sandbox'), 0o4755)
+  const desktop = path.join(target, 'usr/share/applications')
+  const icons = path.join(target, 'usr/share/icons/hicolor/256x256/apps')
+  const bin = path.join(target, 'usr/bin')
+  for (const dir of [desktop, icons, bin]) fs.mkdirSync(dir, { recursive: true })
+  fs.copyFileSync(path.join(__dirname, name + '.desktop'), path.join(desktop, name + '.desktop'))
+  fs.copyFileSync(path.join(app, 'resources/app/electron/icon.png'), path.join(icons, name + '.png'))
+  fs.symlinkSync(`/opt/${name}/${name}`, path.join(bin, name))
+
+  const size = execFileSync('du', ['-sk', target], { encoding: 'utf8' }).split(/\s/)[0]
+  fs.mkdirSync(path.join(target, 'DEBIAN'))
+  fs.writeFileSync(path.join(target, 'DEBIAN/control'), `Package: ${name}
+Version: ${version}
+Architecture: amd64
+Section: devel
+Priority: optional
+Maintainer: Bloodroid Studio contributors <mohakchakraborty2004@users.noreply.github.com>
+Homepage: https://github.com/mohakchakraborty2004/bloodroid-studio
+Installed-Size: ${size}
+Depends: ${depends.join(', ')}
+Description: Android development environment with native Blood tooling
+ Edit Java, Kotlin and XML projects, preview layouts, build debug APKs
+ and run apps on Android devices.
+`)
+}
+
+if (require.main === module) {
+  if (process.platform !== 'linux' || process.arch !== 'x64') {
+    throw new Error('Build this Ubuntu package on Linux x86-64')
+  }
+  process.umask(0o022)
+  const root = path.resolve(__dirname, '..')
+  const dist = path.join(root, 'dist')
+  fs.mkdirSync(dist, { recursive: true })
+  const work = fs.mkdtempSync(path.join(dist, '.deb-'))
+  const target = path.join(work, 'root')
+  const archive = path.join(work, 'package.deb')
+  const output = path.join(dist, `${name}_${version}_amd64.deb`)
+  try {
+    prepare(root, path.dirname(require('electron')), target)
+    execFileSync('dpkg-deb', ['--root-owner-group', '-Zxz', '-z3', '--threads-max=2',
+      '--build', target, archive], { stdio: 'inherit' })
+    fs.renameSync(archive, output)
+    console.log(`${output} (${(fs.statSync(output).size / 1048576).toFixed(1)} MiB)`)
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true })
+  }
+}
+
+module.exports = { prepare }

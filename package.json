@@ -1,0 +1,21 @@
+{
+  "name": "bloodroid-studio",
+  "productName": "Bloodroid Studio",
+  "version": "0.1.0",
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test:electron": "node --test tests/electron.test.cjs tests/installer.test.cjs",
+    "test:desktop": "electron tests/electron-smoke.cjs",
+    "build:native": "sh build.sh",
+    "package:linux": "npm run build:native && node electron/package-linux.cjs",
+    "package:deb": "npm run build:native && node electron/package-deb.cjs"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "electron": "45.8.3"
+  }
+}

@@ -1,0 +1,623 @@
+import {createSetup} from './setup.js'
+import {createEditor} from './editor.js'
+import {renderPreview} from './preview.js'
+import {icon} from './icons.js'
+
+const $ = id => document.getElementById(id)
+const all = selector => document.querySelectorAll(selector)
+const token = new URLSearchParams(location.search).get('token')
+const basename = path => path.split('/').at(-1)
+const ext = path => path.split('.').at(-1)
+const tabs = new Map(), folded = new Set(), resources = new Map()
+let project, current, layout, panel = 'Project', tool, trusted, running
+let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
+let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
+let logs = {}, debugTimer
+
+function node(tag, text = '', cls = '') {
+  const el = document.createElement(tag)
+  el.className = cls
+  el.textContent = text
+  return el
+}
+function button(text, fn, cls = '') {
+  const el = node('button', text, cls)
+  el.type = 'button'
+  el.onclick = fn
+  return el
+}
+function hint(text) { return node('div', text, 'hint') }
+function badge(path) {
+  const type = ext(path)
+  return node('span', ({xml:'<>',java:'J',kt:'K',gradle:'G',kts:'K',blood:'B'})[type] || '≡', 'filetype '+type)
+}
+function status(text) { $('status').textContent = text }
+function warn(error) {
+  $('toast').textContent = error.message || String(error)
+  $('toast').hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => $('toast').hidden = true, 5500)
+}
+window.onunhandledrejection = e => warn(e.reason)
+async function api(op, args = {}) {
+  const res = await fetch('/api/'+op, {
+    method:'POST', headers:{'Content-Type':'application/json','X-Session':token},
+    body:JSON.stringify({key:project?.key,...args})
+  })
+  const data = await res.json()
+  if (!res.ok) throw Error(data.error || 'Request failed')
+  return data
+}
+
+const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})
+const editor = createEditor($('editor'), {
+  onChange(text) {
+    current.text = text
+    drawTabs()
+    scheduleAnalysis(current)
+    status('Unsaved changes')
+    if (current.path.endsWith('.xml')) preview()
+  },
+  onCursor(line,column) {
+    $('position').textContent = line+' : '+column
+    if (current) Object.assign(current,{line,column})
+  },
+  onSave() { saveAll([current]) }
+})
+function dirty(file) { return file.text !== file.saved }
+function modified() { return [...tabs.values()].filter(dirty) }
+function scheduleAnalysis(file) {
+  clearTimeout(analysisTimer)
+  analysisTimer = setTimeout(() => analyze(file), file.text.length < 64000 ? 20 : 90)
+}
+async function analyze(file) {
+  const {text,path} = file
+  const info = await api('analyze',{path,text})
+  if (tabs.get(path) !== file || file.text !== text) return
+  file.info = info
+  if (file === current) editor.setAnalysis(info)
+  problems()
+  if (panel === 'Symbols') drawList()
+}
+function problems() {
+  const errors = [...index.diagnostics]
+  for (const file of tabs.values()) for (const d of file.info?.diagnostics || []) {
+    errors.push({...d,path:file.path})
+  }
+  $('count').textContent = errors.length
+  $('count').classList.toggle('red', !!errors.length)
+  if (tool === 'Problems') {
+    $('output').replaceChildren(...errors.map(hit))
+    if (!errors.length) $('output').append(hint('No issues in open files or the resource index.'))
+  }
+}
+async function reindex() {
+  const id = ++scan
+  const next = await api('index')
+  if (id !== scan) return
+  index = next
+  problems()
+  if (panel === 'Symbols') drawList()
+}
+async function openFile(path, line, column, length) {
+  const id = ++generation
+  $('editor').inert = false
+  let file = tabs.get(path)
+  if (!file) {
+    $('editor').inert = true
+    let data
+    try { data = await api('read',{path}) }
+    finally { if (id === generation) $('editor').inert = false }
+    if (id !== generation) return
+    const text = data.text.replace(/\r\n?/g,'\n')
+    file = {path,text,saved:text,revision:data.revision,eol:data.text.includes('\r\n')?'\r\n':'\n'}
+    tabs.set(path,file)
+  }
+  $('empty').hidden = true
+  $('editor').hidden = false
+  if (file !== current) {
+    if (current) current.view = editor.getViewState()
+    current = file
+    editor.setText(file.text,path,file.view)
+    if (file.info) editor.setAnalysis(file.info)
+    analyze(file)
+  }
+  if (line) editor.goTo(line,column,column+(length || 0))
+  if (layouts().includes(path)) {
+    layout = path
+    $('layout').value = path
+    preview()
+  }
+  $('crumbs').textContent = [project.name,...path.split('/')].join('   ›   ')
+  $('language').textContent = ({kt:'Kotlin',java:'Java',xml:'XML',gradle:'Gradle'})[ext(path)] || ext(path)
+  drawTabs()
+  if (panel !== 'Search') drawList()
+  editor.focus()
+}
+function drawTabs() {
+  $('tabs').replaceChildren()
+  for (const file of tabs.values()) {
+    const tab = node('div','',file === current?'tab active':'tab')
+    const name = button(basename(file.path),() => openFile(file.path))
+    name.title = file.path
+    name.prepend(badge(file.path))
+    const close = button('',() => closeTab(file))
+    close.title = 'Close '+basename(file.path)
+    close.append(dirty(file)?'●':icon('x'))
+    tab.append(name,close)
+    $('tabs').append(tab)
+  }
+  $('tabs').querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+function closeTab(file) {
+  const close = () => {
+    tabs.delete(file.path)
+    if (current === file) {
+      current = null
+      if (tabs.size) openFile([...tabs.keys()].at(-1))
+      else blank()
+    }
+    drawTabs()
+    drawList()
+    problems()
+    preview()
+  }
+  if (dirty(file)) ask('Discard changes?', 'Discard', [],close,'Unsaved changes to '+file.path+' will be lost.')
+  else close()
+}
+function blank() {
+  current = null
+  $('editor').hidden = true
+  $('empty').hidden = false
+  $('crumbs').textContent = $('language').textContent = ''
+}
+async function saveAll(files = modified()) {
+  for (const file of files.filter(Boolean)) {
+    if (!dirty(file)) continue
+    const {path,text,revision,eol} = file
+    const saved = await api('save',{path,text:text.replaceAll('\n',eol),revision})
+    file.revision = saved.revision
+    file.saved = text
+    resources.set(path,text)
+  }
+  drawTabs()
+  status(modified().length?'Unsaved changes':'Saved')
+  reindex()
+}
+window.addEventListener('beforeunload',event => {
+  if (modified().length) { event.preventDefault(); event.returnValue = true }
+})
+
+function hit(item) {
+  const el = button('',() => openFile(item.path,item.line,item.column,item.length),'hit')
+  el.title = item.path+':'+item.line
+  const span = node('span')
+  span.append(node('b',item.message || item.name || item.text),node('small',basename(item.path)+' · '+item.line))
+  el.append(badge(item.path),span)
+  return el
+}
+function tree() {
+  const root = new Map()
+  for (const path of project.files) {
+    const parts = path.split('/')
+    let parent = root
+    for (const part of parts.slice(0,-1)) {
+      if (!parent.has(part)) parent.set(part,new Map())
+      parent = parent.get(part)
+    }
+    parent.set(parts.at(-1),path)
+  }
+  function draw(name,entry,depth,key) {
+    const folder = entry instanceof Map
+    while (folder && depth && entry.size === 1 && [...entry.values()][0] instanceof Map) {
+      const [child,nested] = [...entry][0]
+      name += '/'+child
+      entry = nested
+    }
+    const el = button('',() => {
+      if (!folder) return openFile(entry)
+      if (folded.has(key)) folded.delete(key)
+      else folded.add(key)
+      drawList()
+    })
+    el.style.paddingLeft = (5+depth*11+(folder?0:18))+'px'
+    if (folder) {
+      const arrow = icon(folded.has(key)?'right':'down')
+      arrow.className = 'chevron'
+      el.append(arrow,icon('folder'))
+    } else {
+      el.append(badge(entry))
+      el.classList.toggle('active',entry === current?.path)
+    }
+    el.title = folder?key:entry
+    el.append(node('span',name,'truncate'))
+    $('list').append(el)
+    if (folder && !folded.has(key)) for (const [child,sub] of [...entry].sort((a,b) =>
+        Number(b[1] instanceof Map)-Number(a[1] instanceof Map) || a[0].localeCompare(b[0]))) {
+      draw(child,sub,depth+1,key+'/'+child)
+    }
+  }
+  draw(project.name,root,0,project.name)
+}
+function drawList() {
+  const list = $('list'), q = $('query').value
+  const id = ++lookup
+  clearTimeout(searchTimer)
+  list.replaceChildren()
+  if (panel === 'Project') tree()
+  if (panel === 'Symbols') {
+    const symbols = (current?.info?.symbols || []).map(s => ({...s,path:current.path}))
+    const results = [...symbols,...index.symbols.filter(s => project.files.includes(s.path))]
+      .filter(s => s.name.toLowerCase().includes(q.toLowerCase()))
+    list.append(hint('Current file & Android resources'),...results.slice(0,300).map(hit))
+  }
+  if (panel === 'Search') {
+    if (!q) return list.append(hint('Search project files, including unsaved tabs.'))
+    searchTimer = setTimeout(async () => {
+      const edits = Object.fromEntries(modified().map(f=>[f.path,f.text]))
+      const {hits,skipped} = await api('search',{query:q,edits})
+      if (id !== lookup) return
+      list.replaceChildren(hint(hits.length+(hits.length===200?'+':'')+' matches'+(skipped?' · '+skipped+' skipped':'')),...hits.map(hit))
+    },project.files.length < 100 ? 60 : 150)
+  }
+}
+function showSide(name, toggle = false) {
+  $('side').hidden = toggle && panel === name && !$('side').hidden
+  panel = name
+  $('sideTitle').textContent = name
+  $('query').hidden = name === 'Project'
+  $('query').value = ''
+  $('query').placeholder = name === 'Search'?'Search in project':'Filter symbols'
+  if (!$('query').hidden) $('query').focus()
+  for (const b of all('[data-side]')) b.classList.toggle('active',b.dataset.side === name && !$('side').hidden)
+  drawList()
+}
+$('query').oninput = drawList
+for (const b of all('[data-side]')) b.onclick = () => showSide(b.dataset.side,true)
+
+function layouts() { return project.files.filter(p => /res\/layout[^/]*\/.*\.xml$/.test(p)) }
+function showPreview(show) {
+  if (show) endScreen()
+  $('design').hidden = !show
+  $('togglePreview').classList.toggle('active',show)
+  if (show) preview()
+}
+$('togglePreview').onclick = $('hidePreview').onclick = () => showPreview($('design').hidden)
+$('layout').onchange = () => openFile($('layout').value)
+function preview() {
+  if ($('design').hidden) return
+  if (!layout) return $('preview').replaceChildren(hint('Open an Android project with a res/layout XML file.'))
+  const values = Object.create(null)
+  for (const [path,saved] of resources) {
+    const xml = tabs.get(path)?.text ?? saved
+    if (path.includes('/drawable/')) values['@drawable/'+basename(path).slice(0,-4)] = xml
+    if (!path.includes('/values/')) continue
+    const doc = new DOMParser().parseFromString(xml,'application/xml')
+    for (const child of doc.documentElement.children) {
+      const key = '@'+child.tagName+'/'+child.getAttribute('name')
+      if (child.tagName === 'style') {
+        values[key] = Object.fromEntries([...child.children].map(i=>[i.getAttribute('name'),i.textContent]))
+        values[key].parent = child.getAttribute('parent')
+      } else values[key] = child.textContent
+    }
+  }
+  renderPreview($('preview'),tabs.get(layout)?.text ?? resources.get(layout) ?? '',values)
+}
+async function refresh() {
+  const key = project.key
+  const info = await api('refresh')
+  if (key !== project.key) return
+  project = info
+  drawList()
+  reindex()
+  const paths = project.files.filter(p=>/res\/(values|drawable)\/.*\.xml$/.test(p)).slice(0,100)
+  const options = layouts()
+  layout = options.includes(layout)?layout:options[0]
+  $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
+  $('layout').value = layout || ''
+  if (layout) paths.push(layout)
+  const reads = await Promise.allSettled(paths.map(async p=>[p,(await api('read',{path:p})).text]))
+  if (key !== project.key) return
+  resources.clear()
+  for (const r of reads) if (r.status === 'fulfilled') resources.set(...r.value)
+  preview()
+}
+$('refresh').onclick = refresh
+
+function ask(title, submit, fields, action, message) {
+  $('title').textContent = title
+  $('submit').textContent = submit
+  $('error').textContent = ''
+  $('fields').replaceChildren()
+  if (message) $('fields').append(node('p',message))
+  for (const [name,label,value] of fields) {
+    const field = node('label',label), row = node('div','','actions')
+    const input = node(name==='language'?'select':'input')
+    if (name==='language') input.append(new Option('Java · XML','java'),new Option('Kotlin · XML','kotlin'))
+    Object.assign(input,{name,value,required:true,spellcheck:false})
+    row.append(input)
+    if (name === 'root' && window.bloodroid) row.append(button('Browse',async e => {
+      e.preventDefault()
+      const dir = await window.bloodroid.chooseDirectory()
+      if (dir) input.value = dir
+    }))
+    field.append(row)
+    $('fields').append(field)
+  }
+  $('form').onsubmit = async e => {
+    e.preventDefault()
+    $('submit').disabled = true
+    try {
+      await action(Object.fromEntries(new FormData($('form'))))
+      $('dialog').close()
+    } catch (err) { $('error').textContent = err.message }
+    finally { $('submit').disabled = false }
+  }
+  $('dialog').showModal()
+}
+$('cancel').onclick = () => $('dialog').close()
+$('project').onclick = () => $('menu').hidden = !$('menu').hidden
+document.addEventListener('click',e => { if (!e.target.closest('#project')) $('menu').hidden = true })
+function changeProject(create) {
+  if (running) return warn('Wait for the current task to finish.')
+  const fields = create ? [['name','App name','Orbit'],['package','Application ID','com.example.orbit'],['language','Language','java']]:[]
+  fields.push(['root',create?'New or empty directory':'Project directory',create?project.projects+'/Orbit':project.root || project.projects])
+  ask(create?'New Android project':'Open project',create?'Create project':'Open',fields,
+    async args => loadProject(await api(create?'create':'open',args)),
+    modified().length?'Switching projects will discard unsaved edits.':create?'Focus timer · Kotlin tools can be installed on first build.':null)
+  if (create) {
+    const inputs = $('form').elements
+    let folder = inputs.root.value, appId = inputs.package.value
+    inputs.namedItem('name').oninput = e => {
+      const name = e.target.value.trim().replace(/[^a-zA-Z0-9_-]/g,'') || 'Orbit'
+      if (inputs.root.value===folder) inputs.root.value = folder = project.projects+'/'+name
+      if (inputs.package.value===appId) inputs.package.value = appId = 'com.example.'+name.toLowerCase().replace(/-/g,'_').replace(/^[^a-z]/,'app$&')
+    }
+  }
+}
+$('newProject').onclick = $('startNew').onclick = $('welcomeNew').onclick = () => changeProject(true)
+$('openProject').onclick = $('startOpen').onclick = $('welcomeOpen').onclick = () => changeProject(false)
+$('addFile').onclick = $('newFile').onclick = () => ask('New file','Create',[['path','Project-relative path','']],async ({path})=>{
+  await api('save',{path,text:''})
+  await refresh()
+  await openFile(path)
+})
+$('save').onclick = () => saveAll([current])
+$('saveAll').onclick = () => saveAll()
+$('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
+async function loadProject(info) {
+  ++generation
+  clearInterval(debugTimer)
+  endScreen()
+  project = info
+  $('home').hidden = !!info.root
+  document.body.classList.toggle('starting',!info.root)
+  if (!info.root) return setup.welcome()
+  refreshDevices()
+  trusted = false
+  tabs.clear()
+  resources.clear()
+  folded.clear()
+  layout = null
+  logs = {}
+  index = {symbols:[],diagnostics:[]}
+  blank()
+  drawTabs()
+  showTool(null)
+  $('projectName').textContent = project.name
+  $('project').title = project.root
+  document.title = project.name+' — Bloodroid Studio'
+  showSide('Project')
+  showPreview(!!layouts().length && innerWidth > 950)
+  await refresh()
+  const main = project.files.find(p=>/MainActivity\.(java|kt)$/.test(p))
+  const first = layout || main || project.files.find(p=>/\.(java|kt|xml)$/.test(p)) || project.files[0]
+  if (main && main !== first) await openFile(main)
+  if (first) await openFile(first)
+  status('Ready')
+}
+let screenSession, bootTimer, deviceQuery = 0
+function endScreen() {
+  clearTimeout(screenSession?.timer)
+  screenSession = null
+  $('capture').hidden = $('screen').hidden = true
+  $('capture').removeAttribute('src')
+}
+async function screenAction(action,point = {}) {
+  const session = screenSession
+  if (!session) return
+  clearTimeout(session.timer)
+  try {
+    if (action!=='capture') await api('screen',{serial:session.serial,action,...point})
+    if (session!==screenSession || session.busy) return
+    session.busy = true
+    const result = await api('screen',{serial:session.serial,action:'capture'})
+    if (session!==screenSession) return
+    session.busy = false
+    $('capture').src = 'data:image/png;base64,'+result.image
+    $('capture').hidden = false
+    session.timer = setTimeout(()=>screenAction('capture'),1000)
+  } catch (error) {
+    if (screenSession===session) {
+      endScreen()
+      warn(error)
+    }
+  }
+}
+function viewScreen() {
+  const serial = $('device').value
+  if (!serial) return warn('Select a connected device first.')
+  endScreen()
+  showPreview(false)
+  screenSession = {serial}
+  $('source').textContent = $('device').selectedOptions[0].text
+  $('screen').hidden = false
+  screenAction('capture')
+}
+$('capture').onclick = e=>{
+  const img = e.target, rect = img.getBoundingClientRect()
+  screenAction('tap',{x:Math.floor((e.clientX-rect.left)*img.naturalWidth/rect.width),
+                      y:Math.floor((e.clientY-rect.top)*img.naturalHeight/rect.height)})
+}
+for (const b of all('[data-input]')) b.onclick = ()=>screenAction(b.dataset.input)
+$('closeScreen').onclick = () => { endScreen(); showPreview(!!layout) }
+$('device').onchange = () => {
+  delete $('device').dataset.unselected
+  endScreen()
+  if (tool==='Devices' || tool==='Build') showTool(tool)
+}
+
+async function virtual(action) {
+  if (running) return warn('Wait for the current task to finish.')
+  if (action==='start') {
+    const tools = await api('tools')
+    if (!tools.guest || !tools.runnerAvailable) return setup.open('guest')
+  }
+  if (action==='stop' && screenSession?.serial==='@studio') endScreen()
+  await api('virtual',{action})
+  await refreshDevices()
+}
+async function refreshDevices() {
+  const id = ++deviceQuery
+  clearTimeout(bootTimer)
+  const next = await api('devices')
+  if (id!==deviceQuery) return
+  const selected = $('device').value
+  const starting = inventory.virtual?.state==='starting'
+  inventory = next
+  const state = next.virtual?.state
+  if (state==='starting' || (state==='ready' && tool==='Devices')) {
+    bootTimer = setTimeout(refreshDevices,3500)
+  }
+  if (starting && state==='ready') status('Virtual device ready')
+  if (starting && state==='stopped') status('Virtual device stopped')
+  $('device').replaceChildren()
+  for (const d of inventory.devices) {
+    if (d.state === 'device') $('device').append(new Option(d.model || d.serial,d.serial))
+  }
+  if (!$('device').length) $('device').append(new Option('No devices',''))
+  if (starting && state==='ready') $('device').value = '@studio'
+  else if (selected && [...$('device').options].some(o=>o.value===selected)) $('device').value = selected
+  else if (selected || $('device').dataset.unselected) {
+    if ($('device').value) $('device').prepend(new Option('Select device',''))
+    $('device').value = ''
+    $('device').dataset.unselected = 'true'
+  }
+  if (screenSession && screenSession.serial!==$('device').value) endScreen()
+  if (tool === 'Devices') showTool(tool)
+}
+function showTool(name) {
+  tool = name
+  const output = $('output')
+  output.hidden = !tool
+  output.replaceChildren()
+  $('collapse').replaceChildren(icon(tool?'down':'up'))
+  for (const b of all('[data-tool]')) b.classList.toggle('active',b.dataset.tool === tool)
+  if (!tool) return
+  if (tool === 'Problems') return problems()
+  const actions = node('div','','actions')
+  output.append(actions)
+  if (tool === 'Devices') {
+    actions.append(button('Refresh devices',refreshDevices,'primary'))
+    const vm = inventory.virtual, state = vm?.state
+    if (state==='starting' || state==='ready') {
+      actions.append(button('Stop virtual device',()=>virtual('stop'),'secondary'))
+      output.append(hint(state==='starting'?'Starting Android 9… Software emulation can take several minutes.':'Android 9 · Disposable test device. Stopping discards all changes.'))
+    } else {
+      actions.append(button('Start virtual device',()=>virtual('start'),'secondary'))
+      if (vm?.ok===false) output.append(node('pre',vm.log,'red'))
+    }
+    if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
+    for (const name of inventory.avds) actions.append(button('Start '+name,()=>execute('emulator',name)))
+    if (!inventory.devices.length && state!=='starting') output.append(hint('Set up a test device with Start virtual device, connect a USB debugging device or start an existing AVD.'))
+    for (const d of inventory.devices) output.append(hint([d.model,d.serial==='@studio'?'127.0.0.1:15555':d.serial,d.state].join(' · ')))
+    for (const msg of inventory.errors) output.append(hint(msg))
+  }
+  if (tool === 'Logcat') actions.append(button('Read latest logs',()=>execute('logcat'),'primary'))
+  if (tool === 'Debug') {
+    for (const cmd of ['suspend','resume','threads','where','locals','step','next','cont','exit']) {
+      actions.append(button(cmd,()=>debug(cmd)))
+    }
+    actions.append(button('Breakpoint here',()=>{
+      if (!current?.path.endsWith('.java')) return warn('Place the cursor on a Java statement.')
+      const pkg = current.text.match(/\bpackage\s+([\w.]+)\s*;/)?.[1]
+      if (pkg) debug('stop at '+pkg+'.'+basename(current.path).slice(0,-5)+':'+(current.line||1))
+    }))
+  }
+  if (tool === 'Build') {
+    actions.append(button('Build APK',()=>execute('build')))
+    if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
+  }
+  output.append(node('pre',logs[tool] || '','log'))
+}
+async function debug(command) {
+  const result = await api('debug',{command})
+  logs.Debug = result.log
+  if (!result.active) clearInterval(debugTimer)
+  if (tool === 'Debug') {
+    $('output').querySelector('pre').textContent = logs.Debug
+    $('output').scrollTop = $('output').scrollHeight
+  }
+}
+async function execute(action,avd) {
+  if (running) return
+  const build = ['run','debug','build'].includes(action)
+  const serial = $('device').value
+  if (!serial && !['build','emulator'].includes(action)) {
+    showTool('Devices')
+    refreshDevices()
+    return warn('Select a connected device first.')
+  }
+  if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
+    trusted = true
+    execute(action,avd)
+  }, 'Building may access the network and execute scripts in '+project.root+'. Only continue if you trust this project. This choice lasts until you switch projects or close Studio.')
+  const destination = ({logcat:'Logcat',debug:'Debug',emulator:'Devices'})[action] || 'Build'
+  if (['run','stop','debug'].includes(action)) clearInterval(debugTimer)
+  document.body.classList.add('busy')
+  running = true
+  for (const b of all('[data-action]')) b.disabled = true
+  try {
+    if (build) await saveAll()
+    status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
+    logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
+    showTool(destination)
+    const result = await api('execute',{action,serial,trust:trusted,avd})
+    status(result.ok ? action+' completed' : action+' failed')
+    logs[destination] = result.log
+    if (!result.ok && result.log.includes('Kotlin tools missing or damaged')) setup.open('kotlin')
+    if (action === 'debug' && result.ok) debugTimer = setInterval(()=>debug(''),800)
+  } catch (error) {
+    status(action+' failed')
+    logs[destination] = error.message
+  } finally {
+    running = false
+    document.body.classList.remove('busy')
+    for (const b of all('[data-action]')) b.disabled = false
+    showTool(destination)
+    $('output').scrollTop = $('output').scrollHeight
+  }
+}
+for (const b of all('[data-action]')) b.onclick = () => execute(b.dataset.action)
+for (const b of all('[data-tool]')) b.onclick = () => {
+  showTool(tool === b.dataset.tool?null:b.dataset.tool)
+  if (tool === 'Devices') refreshDevices()
+}
+$('collapse').onclick = () => showTool(tool?null:'Problems')
+$('showDevices').onclick = () => { showTool('Devices'); refreshDevices() }
+document.addEventListener('keydown',e=>{
+  if (e.defaultPrevented || $('dialog').open || $('setup').open || !project?.root) return
+  const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
+  if (mod && key === 's') saveAll(e.shiftKey?modified():[current])
+  else if (mod && key === 'f' && e.shiftKey) showSide('Search')
+  else if (mod && key === 't') showSide('Symbols')
+  else if (mod && key === 'g') $('position').click()
+  else if (mod && key === 'b') execute('build')
+  else if (mod && key === 'w' && current) closeTab(current)
+  else if (key === 'f5') execute('run')
+  else if (e.altKey && key === '1') showSide('Project',true)
+  else if (key === 'escape') { $('menu').hidden = true; showTool(null) }
+  else return
+  e.preventDefault()
+})
+loadProject(await api('info'))
