@@ -155,6 +155,53 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -
     result
 }
 
+// A single trailing declarations block may extend the generated script.
+// The resolver parses the entire block and rejects arbitrary Gradle logic.
+fn dependencies(root: &str, suffix: &str, libs: &mut Vec<&str>, notes: &mut String) -> &str {
+    let local = str_eq(suffix, "dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }");
+    let mut args = apk.command(sys.join(sys.env("BS_BIN"), "deps"));
+    args.push(if local { "local" } else { "resolve" });
+    let child = sys.run(&args, root, "{}", 90000, 262144);
+    if child.code != 0 || child.truncated || !json.valid(child.out) {
+        return "Dependency resolver unavailable or timed out.";
+    }
+    if !json.boolval(child.out, "ok") {
+        let message = json.get(child.out, "log");
+        if str_len(message) > 0 && str_len(message) < 8192 { return message; }
+        return "Unsupported dependencies.";
+    }
+    let jars = json.field(child.out, "jars");
+    if !jars.starts_with("[") { return "Expected library list."; }
+    let log = json.get(child.out, "log");
+    if str_len(log) <= 32768 { notes.push_str(log); }
+    let mut i: usize = 0;
+    loop {
+        let item = json.at(jars, i);
+        if str_len(item) == 0 { break; }
+        let path = json.unquote(item);
+        if !path.starts_with("/") || !path.ends_with(".jar") || path.contains(":") ||
+           !scaffold.printable(path) || sys.is_link(path) || !sys.is_file(path) {
+            return "Unsupported library path.";
+        }
+        libs.push(path);
+        i += 1;
+    }
+    ""
+}
+
+fn supported_sources(src: &str) -> bool {
+    let names = sys.list(src);
+    let mut i: usize = 0;
+    while i < names.len() {
+        let name = names[i];
+        if !str_eq(name, "AndroidManifest.xml") && !str_eq(name, "java") &&
+           !str_eq(name, "kotlin") && !str_eq(name, "res") && !str_eq(name, "assets") &&
+           !name.starts_with(".") { return false; }
+        i += 1;
+    }
+    true
+}
+
 fn build(req: &str) -> &str {
     if !json.boolval(req, "trust") { return apk.fail("Build requires project trust"); }
     let root = sys.env("BS_PROJECT");
@@ -166,11 +213,15 @@ fn build(req: &str) -> &str {
     let src = sys.join(root, "app/src/main");
     let kotlin = script.contains("org.jetbrains.kotlin.android");
     let mut id = apk.between(script, "namespace '", "'");
-    let simple = str_eq(settings, scaffold.settings()) && str_eq(script, scaffold.gradle(id, kotlin));
+    let prefix = scaffold.gradle(id, kotlin);
+    let simple = str_eq(settings, scaffold.settings()) && script.starts_with(prefix);
+    let mut suffix = "";
+    if simple { suffix = scaffold.trim(sys.slice(script, str_len(prefix) as usize, str_len(script) as usize)); }
     if sys.exists(sys.join(root, "gradlew")) || sys.exists(sys.join(root, "build.gradle")) ||
        sys.exists(sys.join(root,"build.gradle.kts")) || sys.exists(sys.join(root, "buildSrc")) ||
        sys.exists(sys.join(root,"settings.gradle.kts")) || sys.exists(sys.join(root,"app/build.gradle.kts")) ||
-       sys.exists(sys.join(root,"app/src/debug")) ||
+       sys.exists(sys.join(root,"app/src/debug")) || sys.exists(sys.join(root,"gradle.properties")) ||
+       !supported_sources(src) || (str_len(suffix) > 0 && !suffix.starts_with("dependencies")) ||
        (!simple && (sys.exists(sys.join(root,"settings.gradle")) || sys.exists(sys.join(root,"app/build.gradle")))) {
         return gradle(root, output, "Custom Android build requires Gradle.");
     }
@@ -181,12 +232,21 @@ fn build(req: &str) -> &str {
         id = apk.between(xml, "package=\"", "\"");
     }
     if !scaffold.valid_id(id, kotlin) { return apk.fail("Missing or invalid Android application ID"); }
+    let mut libs: Vec<&str> = Vec.new();
+    let mut notes = String.new();
+    if str_len(suffix) > 0 {
+        let reason = dependencies(root, suffix, &mut libs, &mut notes);
+        if str_len(reason) > 0 { return gradle(root,output,reason); }
+    }
     if !sys.mkdirs(sys.parent(output)) { return apk.fail("Cannot create APK output directory"); }
     let work = apk.temp(sys.join(root, "app/build"));
     if str_len(work) == 0 { return apk.fail("Cannot stage debug build"); }
-    let mut libs: Vec<&str> = Vec.new();
     let result = direct(src, work, id, output, &mut libs);
     apk.cleanup(work);
+    if json.boolval(result, "ok") && str_len(notes.as_str()) > 0 {
+        return apk.success(str_concat(notes.as_str(),json.get(result,"log")),output,
+                           json.get(result,"package"),json.get(result,"activity"));
+    }
     result
 }
 
