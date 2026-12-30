@@ -15,6 +15,8 @@ BS_APK=1 BS_LIVE_TERMS=1 BS_DEPS_NETWORK=1 BS_DEPS_APK=1 \
 
 The [Electron smoke test](electron.md) passed. The [desktop acceptance test](../tests/README.md#live-electron) launched the actual application extracted from the package under Xvfb. It created both starter projects, edited XML and string resources, searched unsaved buffers, saved and reopened the project, checked diagnostics, imported a folder, cancelled a trust prompt and built a signed Java APK. The headless development harness ran with sandbox restrictions relaxed for testing. The packaged launcher retains its sandbox settings.
 
+A separate clean Ubuntu 24.04 minimal installation used APT with recommendations disabled. The complete install including dependencies fetched 360 MB and added 1,080 MB on that image. The desktop entry launched as an ordinary user with Chromium sandboxing enabled, Java 17 and ADB ready and no system Node installation. The editor highlighted source, opened the trust prompt and built the Java app offline. The signed APK passed v1/v2/v3 checks. The separate installer smoke test and package audit passed.
+
 ![Live layout editing in the Ubuntu package](workspace.png)
 
 ![Completed direct build in the Ubuntu package](debug-build.png)
@@ -33,7 +35,18 @@ The [Electron smoke test](electron.md) passed. The [desktop acceptance test](../
 
 The native JSON, system and guest tests and `build/runner --self-test` passed. Fixture transports covered device selection, unauthorized and offline states, screen images and taps, Logcat filtering, debugger launch failures and cleanup of owned forwards. A real JDB session reached a breakpoint, inspected locals and stepped through a local Java process.
 
+## Mac package checks
+
+Each archive passed the [Mac installer checks](../packaging/macos/README.md#verification) on Linux. Each app included eight native Blood workers, 36 signed Mach-O binaries and 63 sealed resources. Both payloads had 28 application files. The checks covered architecture, signing page digests, sealed resources and packaged source assets.
+
+| Mac | Archive bytes | SHA-256 |
+| --- | ---: | --- |
+| Apple Silicon | 83,737,540 | b383e8a832eb2f23805960b636f8d643de3e89813c0195df4bb40ad87c24fcb5 |
+| Intel | 92,868,156 | 1f59dcf7522b5ec4243c3d28dd3b7c5eb18647dcb3ad8fbbbff251371b749fd1 |
+
 The [Mac previews](../packaging/macos/README.md) use ad-hoc signing. No physical Mac or USB phone was available. Linux path tests and cross-linking cannot establish Gatekeeper behavior, Finder launch, device authorization or runtime performance on macOS. The disposable Android-x86 guest is Linux only.
+
+## Coverage limits
 
 The editor uses lexical and structural checks. Compiler diagnostics and on-device results remain necessary. Layout preview is approximate, and the direct builder has a [defined project subset](android-build.md#how-studio-chooses-a-build).
 
