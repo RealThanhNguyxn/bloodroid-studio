@@ -58,8 +58,9 @@ async function api(op, args = {}) {
 const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})
 const editor = createEditor($('editor'), {
   onChange(text) {
+    const wasDirty = dirty(current)
     current.text = text
-    drawTabs()
+    if (dirty(current) !== wasDirty) drawTabs()
     scheduleAnalysis(current)
     intelligence.changed(current)
     status(modified().length?'Unsaved changes':'Saved')
