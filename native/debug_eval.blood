@@ -409,9 +409,11 @@ pub fn invoke(c: &mut debug_core.Ctx, p: &mut Run, object: i64, class: i64, meth
     jdwp.w32(&mut body,1);
     let before = c.vm.wait;
     c.vm.wait = 30000;
+    c.vm.calling = true;
     let mut r = if object != 0 { jdwp.call(&mut c.vm,9,6,&mut body) }
         else if creating { jdwp.call(&mut c.vm,3,4,&mut body) } else { jdwp.call(&mut c.vm,3,3,&mut body) };
     c.vm.wait = before;
+    c.vm.calling = false;
     p.stale = true;
     p.have_me = false;
     if r.bad {

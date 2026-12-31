@@ -27,6 +27,8 @@ pub struct Vm {
     pub err: i32,
     pub stash: i32,
     pub wait: i32,
+    // A method call is running in the app for this request.
+    pub calling: bool,
 }
 
 pub struct Rd {
@@ -42,7 +44,7 @@ pub struct Value {
 }
 
 pub fn offline() -> Vm {
-    Vm { fd:-1, next:1, field:8, method:8, object:8, kind:8, frame:8, err:0, stash:-1, wait:10000 }
+    Vm { fd:-1, next:1, field:8, method:8, object:8, kind:8, frame:8, err:0, stash:-1, wait:10000, calling:false }
 }
 
 fn address(local: bool, port: i32, path: &str) -> *mut u8 {
@@ -269,7 +271,23 @@ pub fn call(vm: &mut Vm, set: i32, command: i32, body: &mut mem.Buf) -> Rd {
         r.pos = 4;
         let got = r32(&mut r);
         let flags = r8(&mut r);
-        if (flags & 128) == 0 { keep(vm.stash,&r); continue; }
+        if (flags & 128) == 0 {
+            if vm.calling && r.len > 16 && mem.byte(r.p,9) == 64 && mem.byte(r.p,10) == 100 && mem.byte(r.p,11) == 2 {
+                // The called code reached a breakpoint, a step or a new class and
+                // the app stopped inside the call. Let it finish, as debuggers do.
+                // A new class is still handed on, marked as not holding the app.
+                let kind = mem.byte(r.p,16);
+                if kind != 1 && kind != 2 && kind != 4 { mem.set(r.p,11,0); keep(vm.stash,&r); }
+                let mut go = mem.new(16);
+                w32(&mut go,11); w32(&mut go,vm.next);
+                w8(&mut go,0); w8(&mut go,1); w8(&mut go,9);
+                vm.next += 1;
+                write_all(vm.fd,go.p,go.len);
+                continue;
+            }
+            keep(vm.stash,&r);
+            continue;
+        }
         if got != id { continue; }
         vm.err = (rn(&mut r,2)) as i32;
         if vm.err != 0 { r.bad = true; }
