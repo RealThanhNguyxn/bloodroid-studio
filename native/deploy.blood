@@ -1,3 +1,8 @@
+// The device layer other features build on: `Phone` names one app on one
+// device, `install` replaces it, `start` launches an activity with optional
+// extras, `push` copies a helper file to the device and `run` is the verified
+// build-to-screen path that Run and Apply use.
+//
 // Deployment proof, kept under BS_DATA so it survives a Studio restart. Never
 // treat an earlier adb success, package version, PID, a renderer-supplied
 // filename or the record alone as proof of installed bytes. Every reuse is
@@ -7,11 +12,12 @@ pub struct Result {
     pub error: &str,
 }
 
-struct Phone {
-    adb: &str,
-    serial: &str,
-    cwd: &str,
-    package: &str,
+// `cwd` is empty for the host ADB server and the guest directory otherwise.
+pub struct Phone {
+    pub adb: &str,
+    pub serial: &str,
+    pub cwd: &str,
+    pub package: &str,
 }
 
 struct Proof {
@@ -40,13 +46,58 @@ fn command(t: &Phone) -> Vec<&str> {
     args
 }
 
-fn query(t: &Phone, fixed: &str, timeout: i32) -> sys.Output {
-    let mut args = command(t);
-    args.push("shell");
-    let words = device_text.split(fixed,false);
-    for i in 0..words.len() { args.push(words[i]); }
-    sys.run(&args,t.cwd,"",timeout,32768)
+// adb shell rejoins argv into one command line on the device, so every word
+// sent there is limited to characters the device shell leaves alone.
+fn word(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() == 0 || b.len() > 1024 { return false; }
+    for i in 0..b.len() {
+        let c = b[i];
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 47 ||
+           c == 46 || c == 45 || c == 95 || c == 61 || c == 43 || c == 58 || c == 44 || c == 64 { continue; }
+        return false;
+    }
+    true
 }
+
+fn refused(reason: &str) -> sys.Output {
+    let mut args: Vec<&str> = Vec.new();
+    args.push("/bin/sh"); args.push("-c"); args.push("echo \"$0\" >&2; exit 2"); args.push(reason);
+    sys.run(&args,"","",5000,1024)
+}
+
+// Starts an activity and waits for it. `extras` are whole `am start` words,
+// such as "--es", "screen", "home". With `front` a running instance is
+// brought forward instead of being created again.
+pub fn start(t: &Phone, component: &str, extras: &Vec<&str>, front: bool) -> sys.Output {
+    let mut args = command(t);
+    args.push("shell"); args.push("am"); args.push("start"); args.push("-W");
+    if front { args.push("--activity-single-top"); }
+    args.push("-n");
+    if !word(component) { return refused("Activity name is not valid."); }
+    args.push(component);
+    for i in 0..extras.len() {
+        if !word(extras[i]) { return refused("Activity extra is not valid."); }
+        args.push(extras[i]);
+    }
+    let ms = if t.cwd.is_empty() { 30000 } else { 90000 };
+    sys.run(&args,t.cwd,"",ms,32768)
+}
+
+// Copies a helper file, such as an agent library, to the shell-writable
+// directory on the device. `name` is a plain file name.
+pub fn push(t: &Phone, file: &str, name: &str) -> sys.Output {
+    if !word(name) || name.contains("/") || name.starts_with(".") || name.starts_with("-") {
+        return refused("Device file name is not valid.");
+    }
+    let mut args = command(t);
+    args.push("push"); args.push(file); args.push(str_concat("/data/local/tmp/",name));
+    let ms = if t.cwd.is_empty() { 120000 } else { 480000 };
+    sys.run(&args,t.cwd,"",ms,65536)
+}
+
+// True when Android reported a finished install or a started activity.
+pub fn confirmed(r: &sys.Output, installing: bool) -> bool { confirm(r,installing) }
 
 fn clean(r: &sys.Output) -> bool {
     r.code == 0 && !r.timed_out && !r.truncated
@@ -139,7 +190,7 @@ fn confirm(r: &sys.Output, installing: bool) -> bool {
 // when the device supports it and pushes the file first on older devices.
 // Without the setting, newer clients ask the device for an install default
 // and try an incremental install whenever a v4 signature sits beside the APK.
-fn install(t: &Phone, file: &str) -> sys.Output {
+pub fn install(t: &Phone, file: &str) -> sys.Output {
     sys.setenv("ADB_INSTALL_DEFAULT_INCREMENTAL","false");
     let mut args = command(t);
     args.push("install"); args.push("-r");
@@ -156,7 +207,8 @@ fn scope(t: &Phone, file: &str, component: &str) -> &str {
 
 // One record per ADB server, serial and package. Both names use restricted
 // alphabets without "~" or "/", so the file name is unambiguous and stays
-// inside the directory. Longer names are deployed without a record.
+// inside the directory. A linked directory, a name that is too long or a
+// directory in the record's place means deploying without a record.
 fn record_path(t: &Phone) -> &str {
     let root = sys.env("BS_DATA");
     if !root.starts_with("/") || !device_text.serial(t.serial) || !device_text.java_name(t.package,true) { return ""; }
@@ -164,19 +216,27 @@ fn record_path(t: &Phone) -> &str {
     let name = json.cat(guest,t.serial,json.cat("~",t.package,".json"));
     if str_len(name) > 200 { return ""; }
     let dir = sys.join(root,"deploy");
-    if !sys.mkdirs(dir) { return ""; }
-    sys.join(dir,name)
+    if sys.is_link(dir) || !sys.mkdirs(dir) { return ""; }
+    let path = sys.join(dir,name);
+    if sys.is_dir(path) { return ""; }
+    path
 }
 
 // Records are an optimization. Wireless serials change with every pairing,
-// so drop the others once the directory grows past a small bound.
+// so past a small bound drop the other records and any interrupted writes.
+// Only names of the form this worker writes are counted or removed.
 fn prune(record: &str) {
     let dir = sys.parent(record);
     let names = sys.list(dir);
-    if names.len() <= 64 { return; }
+    let mut count = 0;
+    for i in 0..names.len() {
+        if names[i].contains("~") && names[i].ends_with(".json") { count += 1; }
+    }
+    if count <= 64 { return; }
     for i in 0..names.len() {
         let other = sys.join(dir,names[i]);
-        if other != record && names[i].ends_with(".json") { sys.remove(other); }
+        if other != record && names[i].contains("~") && names[i].contains(".json") &&
+           !sys.is_dir(other) { sys.remove(other); }
     }
 }
 
@@ -233,10 +293,9 @@ pub fn run(adb: &str, serial: &str, cwd: &str, artifact: &str, component: &str, 
     if reuse && apply && !state.pid.is_empty() {
         log = line(log,"No changes to apply. Left the running app untouched.");
     } else {
-        let ms = if cwd.is_empty() { 30000 } else { 90000 };
-        let cmd = if reuse { "am start -W --activity-single-top -n " } else { "am start -W -n " };
+        let plain: Vec<&str> = Vec.new();
         let launch_start = sys.now_ms();
-        let launch = query(&t,str_concat(cmd,component),ms);
+        let launch = start(&t,component,&plain,reuse);
         log = line(log,output(&launch));
         log = line(log,elapsed("Launch",launch_start));
         if !confirm(&launch,false) { return fail(line(log,"Android did not confirm launch.")); }

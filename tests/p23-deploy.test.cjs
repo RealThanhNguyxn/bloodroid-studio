@@ -1,5 +1,7 @@
 // Exercise the compiled worker with an isolated, stateful ADB double. The
 // router's real signing and rebuild checks live in native-deploy.test.cjs.
+// The double runs the worker's device script in a real POSIX shell, so its
+// quoting and command chain are executed. Only Android's commands are stand-ins.
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
 const {createHash} = require('node:crypto')
@@ -9,6 +11,15 @@ const path = require('node:path')
 const os = require('node:os')
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const bin = process.env.BS_BIN || path.resolve(__dirname, '../build')
+const android = [
+  'am() { [ "$*" = get-current-user ] && echo "$USER_ID"; }',
+  'pm() { [ "$1 $2 $3" = "path --user $USER_ID" ] && [ -n "$4" ] && printf "package:%s\\n" "$LOCATION"; }',
+  'cat() { [ "$1" = /proc/sys/kernel/random/boot_id ] && echo "$BOOT"; }',
+  // A real checksum tool cannot open a name that spans two lines.
+  'sha256sum() { [ -z "$NO_HASH" ] && [ -f "$STORE" ] || return 1; case "$1" in *"\n"*) return 1;; esac; echo "$(/bin/cat "$STORE")  $1"; }',
+  'pidof() { [ -z "$STOPPED" ] && echo "${PIDS:-113}"; }',
+  'id() { echo ran > "$INJECTED"; }', ''
+].join('\n')
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deploy test '))
@@ -17,14 +28,15 @@ function fixture(t) {
   const apk = local('project & app.apk')
   const env = {BS_BIN:bin, BS_SESSION:dir, BS_DATA:dir, BS_PROJECT:dir, HOME:dir, PATH:dir,
     BS_ADB:local('adb'), TRACE:local('calls'), STORE:local('installed'),
-    BOOT:'01234567-1234-1234-1234-0123456789ab', USER_ID:'0', API:'29',
+    BOOT:'01234567-1234-1234-1234-0123456789ab', USER_ID:'0', API:'29', ANDROID:android,
+    INJECTED:local('injected'), PHONES:'A device\nB device',
     LOCATION:'/data/app/~~abc123==/org.example-a+b==/base.apk'}
   fs.writeFileSync(env.BS_ADB,'#!'+process.execPath+'\n'+String.raw`
     const fs=require('node:fs'), e=process.env
     const a=process.argv.slice(2)
     fs.appendFileSync(e.TRACE, JSON.stringify(a)+'\n')
     const cmd=a.slice(2).join(' ')
-    if(a[0]==='devices') console.log('List of devices attached\nA device\nB device')
+    if(a[0]==='devices') console.log('List of devices attached\n'+e.PHONES)
     else if(a[0]!=='-s') process.exit(7)
     else if(a[2]==='install') {
       if(e.ADB_INSTALL_DEFAULT_INCREMENTAL!=='false') process.exit(8)
@@ -36,15 +48,13 @@ function fixture(t) {
         console.log('Success')
       }
     } else if(a[2]==='shell' && a.length===4) {
-      // Act as the device shell for the one fixed verification script.
-      const m=a[3].match(/^u=\$\(am get-current-user\) && p=\$\(pm path --user "\$u" ([A-Za-z0-9_.]+)\) && cat \/proc\/sys\/kernel\/random\/boot_id && echo "\$u" && echo "\$p" && sha256sum "\$\{p#package:\}" && echo verified(; pidof \1)?$/)
-      if(!m) process.exit(9)
-      const out=[e.BOOT,e.USER_ID,'package:'+e.LOCATION]
-      const hashed=!e.NO_HASH && fs.existsSync(e.STORE) && !e.LOCATION.includes('\n')
-      if(hashed) out.push(fs.readFileSync(e.STORE,'utf8')+'  '+e.LOCATION,'verified')
-      if(m[2] && !e.STOPPED) out.push(e.PIDS || '113')
-      console.log(out.join('\n'))
-      if(m[2] ? e.STOPPED : !hashed) process.exit(1)
+      const r=require('node:child_process').spawnSync('/bin/sh',['-c',e.ANDROID+a[3]],{env:e,encoding:'utf8'})
+      // Old devices merge stderr into stdout and end lines with CRLF.
+      let out=(e.NOISE ? e.NOISE+'\n' : '')+r.stdout
+      if(e.CRLF) out=out.replace(/\n/g,'\r\n')
+      process.stdout.write(out)
+      process.stderr.write(r.stderr)
+      process.exitCode=r.status
     } else if(cmd.startsWith('shell am start ')) console.log(e.BAD_START?'Status: timeout':'Status: ok')
     else process.exit(3)
   `,{mode:0o700})
@@ -54,12 +64,12 @@ function fixture(t) {
       activity:'.Main',sha256:digest(data),...extra}))
   }
   build()
-  function execute(action='apply', serial='A') {
+  function execute(action='apply', serial='A', target=serial) {
     fs.writeFileSync(env.TRACE,'')
     const result=JSON.parse(execFileSync(path.join(bin,'device'), ['execute'], {env,
       input:JSON.stringify({action,serial,apk:'/wrong.apk',sha256:'bad',package:'other.app'}),timeout:20000}))
     const calls=fs.readFileSync(env.TRACE,'utf8').trim().split('\n').filter(Boolean).map(JSON.parse)
-    for(const a of calls) if(a[0]==='-s') assert.equal(a[1],serial)
+    for(const a of calls) if(a[0]==='-s') assert.equal(a[1],target)
     return {...result,calls,installs:calls.filter(a=>a[2]==='install').map(a=>a.slice(2,-1)),
       starts:calls.filter(a=>a[4]==='start'),probes:calls.filter(a=>a[2]==='shell' && a.length===4)}
   }
@@ -73,12 +83,15 @@ function fixture(t) {
   return {build,execute,env,apk,local,record,restart,dir}
 }
 
-function full(result) {
+// One install, one launch. The device is asked about the installation after
+// the install, and before it only when a record for these bytes exists.
+function full(result,recorded=false) {
   assert.equal(result.ok,true,result.log)
   assert.deepEqual(result.installs,[['install','-r']])
   assert.equal(result.starts.length,1)
-  // The device is asked about the installation only after the single install.
-  assert.equal(result.probes.length,result.calls.findIndex(a=>a[2]==='install')===1 ? 1 : 2)
+  assert.deepEqual(result.calls.map(a=>a[0]==='-s'?a[2]:a[0]),
+    recorded ? ['devices','shell','install','shell','shell'] : ['devices','install','shell','shell'])
+  assert.equal(/Recorded installation is not on the device/.test(result.log),recorded)
 }
 
 test('verified unchanged apply leaves a running app alone, run brings it forward, stopped apps launch', t=>{
@@ -125,22 +138,27 @@ test('a verified record survives a Studio restart and is checked on the device a
   // The record alone proves nothing. Another tool replaced the app meanwhile.
   restart()
   fs.writeFileSync(env.STORE,digest('sideloaded'))
-  const replaced=execute()
-  assert.match(replaced.log,/Recorded installation is not on the device/)
-  full(replaced)
+  full(execute(),true)
   // A record written for other bytes, or damaged, never skips an install.
   for(const forged of ['{', '[]', saved.replace(digest('original'),digest('other')),
     saved.replace('"sha256"','"sha256":"'+digest('other')+'","x"')]) {
     restart()
     fs.writeFileSync(record(),forged)
-    const again=execute()
-    full(again)
-    assert.equal(again.probes.length,1)
+    full(execute())
+  }
+  // The right bytes recorded for another boot, user or path: the device decides.
+  const now=fs.readFileSync(record(),'utf8')
+  for(const forged of [now.replace(env.BOOT,env.BOOT.replace(/0/g,'f')), now.replace('/0//data','/10//data'),
+    now.replace('org.example-a+b==','org.example-other==')]) {
+    assert.notEqual(forged,now)
+    restart()
+    fs.writeFileSync(record(),forged)
+    full(execute(),true)
   }
   // Uninstalled on the device after the restart.
   restart()
   fs.unlinkSync(env.STORE)
-  full(execute())
+  full(execute(),true)
   build('next')
   restart()
   full(execute())
@@ -149,20 +167,49 @@ test('a verified record survives a Studio restart and is checked on the device a
 test('serial, project, package, boot, Android user and installed bytes invalidate reuse', t=>{
   const {execute,build,env}=fixture(t)
   full(execute())
-  const next=()=>full(execute('run','B'))
-  next()
+  const next=recorded=>full(execute('run','B'),recorded)
+  // Another serial, project or package has no matching record to check.
+  next(false)
   env.BS_PROJECT += '/other'
-  next()
-  build('changed',{package:'another.example'})
-  next()
+  next(false)
+  build('original',{package:'another.example'})
+  next(false)
+  assert.deepEqual(execute('run','B').installs,[])
+  // The record matches. The device no longer does.
   env.BOOT='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
-  next()
+  next(true)
   env.USER_ID='10'
-  next()
+  next(true)
   fs.writeFileSync(env.STORE,digest('external change'))
-  next()
+  next(true)
   fs.unlinkSync(env.STORE)
-  next()
+  next(true)
+})
+
+test('the device script runs as sent: quoting, CRLF and merged output',t=>{
+  const {execute,env,record,restart}=fixture(t)
+  full(execute('run'))
+  const script=execute().probes[0][3]
+  assert.ok(script.endsWith('; pidof org.example'))
+  assert.equal(script.includes('/data/app'),false)
+  // Line endings from old adb shells are tolerated.
+  env.CRLF='1'
+  const crlf=execute()
+  assert.deepEqual(crlf.installs,[])
+  assert.match(crlf.log,/running app untouched/)
+  delete env.CRLF
+  // A warning mixed into the output is not explained away. Install again.
+  env.NOISE='WARNING: linker: unsupported flags'
+  full(execute(),true)
+  assert.equal(fs.existsSync(record()),false)
+  delete env.NOISE
+  full(execute())
+  // A path with shell syntax is data. Nothing in it runs on the device.
+  env.LOCATION='/data/app/$(id)/x;id/`id`/base.apk'
+  restart()
+  full(execute(),true)
+  assert.equal(fs.existsSync(env.INJECTED),false)
+  assert.equal(fs.existsSync(record()),false)
 })
 
 test('a changed app gets one regular install, no fast deploy and no probe before it',t=>{
@@ -174,7 +221,6 @@ test('a changed app gets one regular install, no fast deploy and no probe before
     const changed=execute()
     full(changed)
     assert.match(changed.log,/relaunch/)
-    assert.deepEqual(changed.calls.map(a=>a[0]==='-s'?a[2]:a[0]),['devices','install','shell','shell'])
     assert.equal(changed.calls.some(a=>a.includes('help') || a.some(x=>/fastdeploy|incremental/.test(x))),false)
     assert.equal(JSON.parse(fs.readFileSync(record(),'utf8')).sha256,digest('edit for '+api))
   }
@@ -186,6 +232,7 @@ test('a changed app gets one regular install, no fast deploy and no probe before
   assert.match(refused.log,/INSTALL_FAILED_TEST/)
   assert.equal(refused.installs.length,1)
   assert.deepEqual(refused.starts,[])
+  assert.equal(fs.existsSync(record()),false)
 })
 
 test('records stay bounded and never leave their directory',t=>{
@@ -195,14 +242,63 @@ test('records stay bounded and never leave their directory',t=>{
   assert.equal(fs.statSync(folder).mode & 0o777,0o700)
   assert.equal(fs.statSync(record()).mode & 0o777,0o600)
   for(let i=0;i<70;i++) fs.writeFileSync(path.join(folder,'192.168.1.9:'+(40000+i)+'~org.example.json'),'{}')
-  fs.writeFileSync(path.join(folder,'notes.txt'),'keep')
+  // An interrupted write, and files this worker never names.
+  fs.writeFileSync(path.join(folder,'B~org.example.json.Ab12Cd'),'{')
+  for(const other of ['notes.txt','settings.json']) fs.writeFileSync(path.join(folder,other),'keep')
   // An unchanged deployment writes its own record and leaves the rest alone.
   assert.deepEqual(execute().installs,[])
-  assert.equal(fs.readdirSync(folder).length,72)
+  assert.equal(fs.readdirSync(folder).length,74)
   build('grown')
   full(execute())
-  assert.deepEqual(fs.readdirSync(folder).sort(),['A~org.example.json','notes.txt'])
+  assert.deepEqual(fs.readdirSync(folder).sort(),['A~org.example.json','notes.txt','settings.json'])
   assert.deepEqual(fs.readdirSync(dir).filter(name=>name.includes('~')),[])
+})
+
+test('an unusable record location costs the shortcut, never the deployment or other files',t=>{
+  const {execute,record,env,dir,local}=fixture(t)
+  const folder=path.dirname(record())
+  // A linked directory is not followed, even past the pruning bound.
+  const elsewhere=local('elsewhere')
+  fs.mkdirSync(elsewhere)
+  for(let i=0;i<70;i++) fs.writeFileSync(path.join(elsewhere,'C'+i+'~org.example.json'),'{}')
+  fs.symlinkSync(elsewhere,folder)
+  for(let i=0;i<2;i++) {
+    const linked=execute()
+    full(linked)
+    assert.match(linked.log,/Could not record deployment/)
+  }
+  assert.equal(fs.readdirSync(elsewhere).length,70)
+  fs.unlinkSync(folder)
+  // A directory where the record belongs.
+  fs.mkdirSync(record(),{recursive:true})
+  for(let i=0;i<2;i++) {
+    const blocked=execute()
+    full(blocked)
+    assert.match(blocked.log,/Could not record deployment/)
+  }
+  fs.rmdirSync(record())
+  full(execute())
+  assert.deepEqual(execute().installs,[])
+  // No user data directory at all.
+  env.BS_DATA=''
+  for(let i=0;i<2;i++) full(execute())
+  env.BS_DATA=dir
+})
+
+test('the private guest keeps its own record',async t=>{
+  const {execute,env,dir}=fixture(t)
+  const guest=path.join(dir,'guest')
+  fs.mkdirSync(guest)
+  const server=require('node:net').createServer().listen(path.join(guest,'guest-adb.sock'))
+  await require('node:events').once(server,'listening')
+  t.after(()=>server.close())
+  env.PHONES='127.0.0.1:15555 device'
+  full(execute('run','@studio','127.0.0.1:15555'))
+  assert.deepEqual(fs.readdirSync(path.join(dir,'deploy')),['~127.0.0.1:15555~org.example.json'])
+  assert.deepEqual(execute('apply','@studio','127.0.0.1:15555').installs,[])
+  // The same serial on the host's ADB server is another device.
+  fs.renameSync(path.join(dir,'deploy','~127.0.0.1:15555~org.example.json'),path.join(dir,'deploy','127.0.0.1:15555~org.example.json'))
+  full(execute('run','127.0.0.1:15555'))
 })
 
 test('split, invalid and uncheckable remote paths never become trusted commands or cache hits',t=>{
@@ -228,8 +324,10 @@ test('failed install or launch and mismatched signed bytes never leave a usable 
   full(execute())
   fs.appendFileSync(apk,'tamper')
   assert.equal(execute().ok,false)
+  assert.equal(fs.existsSync(record()),false)
   build('abc',{sha256:undefined})
   assert.equal(execute().ok,false)
+  assert.equal(fs.existsSync(record()),false)
   build('real')
   for(const flag of ['FAIL','RACE','WRONG','BAD_START']) {
     env[flag]=digest('wrong')
@@ -241,6 +339,13 @@ test('failed install or launch and mismatched signed bytes never leave a usable 
     build('real')
   }
   full(execute())
+  // A failed launch of an unchanged, verified app also clears the record.
+  env.STOPPED='1'
+  env.BAD_START='1'
+  const stuck=execute()
+  assert.equal(stuck.ok,false)
+  assert.deepEqual(stuck.installs,[])
+  assert.equal(fs.existsSync(record()),false)
 })
 
 test('only verified builds issue receipts and cache hits retain the original digest', {
