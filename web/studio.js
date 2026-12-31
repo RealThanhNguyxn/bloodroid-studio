@@ -18,6 +18,8 @@ const tabs = new Map(), folded = new Set(), resources = new Map()
 let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
+// A project beyond the listing limit is browsed one folder at a time.
+let folders = new Map(), listed = new Set(), paths = new Set()
 let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve()
 
 function node(tag, text = '', cls = '') {
@@ -123,13 +125,36 @@ function problems() {
     if (!errors.length) $('output').append(hint('No issues in open files or the resource index.'))
   }
 }
+// Indexing runs in bounded steps so editing never waits for it. Earlier
+// results stay visible until the pass completes.
 async function reindex() {
-  const id = ++scan
-  const next = await api('index')
-  if (id !== scan) return
-  index = next
-  problems()
-  if (panel === 'Symbols') drawList()
+  const id = ++scan, key = project.key
+  let progress = false
+  try {
+    for (;;) {
+      const next = await api('index',progress ? {progress} : {})
+      if (id !== scan || key !== project.key) return
+      if (next.symbols) {
+        index = next
+        problems()
+        if (panel === 'Symbols') drawList()
+      }
+      indexing(next.pending)
+      if (!next.pending) return
+      progress = true
+    }
+  } catch (error) {
+    if (id === scan) indexing()
+    throw error
+  }
+}
+function indexing(pending) {
+  const el = $('indexing')
+  el.hidden = !pending
+  if (!pending) return
+  const files = pending.files.toLocaleString('en-US')
+  const total = pending.total > pending.files ? ' / '+pending.total.toLocaleString('en-US') : ''
+  el.textContent = pending.phase === 'link' ? 'Indexing · linking resources' : 'Indexing · '+files+total+' files'
 }
 async function openFile(path, line, column, length) {
   const id = ++generation
@@ -265,7 +290,65 @@ function hit(item) {
   el.append(badge(item.path),span)
   return el
 }
+async function loadFolder(dir) {
+  const key = project.key
+  const entry = folders.get(dir) || {dirs:[],files:[],next:0}
+  if (entry.loading || entry.next === null) return
+  entry.loading = true
+  folders.set(dir,entry)
+  try {
+    const page = await api('list',{dir,offset:entry.next})
+    if (key !== project.key || folders.get(dir) !== entry) return
+    entry.dirs.push(...page.dirs)
+    entry.files.push(...page.files)
+    entry.next = page.next
+  } finally { entry.loading = false }
+  if (panel === 'Project') drawList()
+}
+function lazyTree() {
+  const row = (depth,folder,title,run) => {
+    const el = button('',run)
+    el.style.paddingLeft = (5+depth*11+(folder?0:18))+'px'
+    el.title = title
+    return el
+  }
+  const draw = (name,dir,depth) => {
+    const open = !depth || !folded.has(dir)
+    const el = row(depth,true,dir || project.name,() => {
+      if (!depth) return
+      if (folded.has(dir)) { folded.delete(dir); if (!folders.has(dir)) loadFolder(dir).catch(warn) }
+      else folded.add(dir)
+      drawList()
+    })
+    const arrow = icon(open?'down':'right')
+    arrow.className = 'chevron'
+    el.append(arrow,icon('folder'),node('span',name,'truncate'))
+    $('list').append(el)
+    const entry = folders.get(dir)
+    if (!open || !entry) return
+    const prefix = dir ? dir+'/' : ''
+    for (const child of entry.dirs) {
+      // Folders start closed. Opening one loads its first page.
+      if (!listed.has(prefix+child)) { listed.add(prefix+child); folded.add(prefix+child) }
+      draw(child,prefix+child,depth+1)
+    }
+    for (const file of entry.files) {
+      const path = prefix+file
+      const item = row(depth+1,false,path,() => openFile(path))
+      item.append(badge(path),node('span',file,'truncate'))
+      item.classList.toggle('active',path === current?.path)
+      $('list').append(item)
+    }
+    if (entry.next !== null || entry.loading) {
+      const more = row(depth+1,false,'Load more of '+(dir || project.name),() => loadFolder(dir).catch(warn))
+      more.append(node('span',entry.loading?'Loading…':'Show more…','truncate'))
+      $('list').append(more)
+    }
+  }
+  draw(project.name,'',0)
+}
 function tree() {
+  if (project.partial) return lazyTree()
   const root = new Map()
   for (const path of project.files) {
     const parts = path.split('/')
@@ -316,7 +399,7 @@ function drawList() {
   if (panel === 'Project') tree()
   if (panel === 'Symbols') {
     const symbols = (current?.info?.symbols || []).map(s => ({...s,path:current.path}))
-    const results = [...symbols,...index.symbols.filter(s => project.files.includes(s.path))]
+    const results = [...symbols,...index.symbols.filter(s => known(s.path))]
       .filter(s => s.name.toLowerCase().includes(q.toLowerCase()))
     list.append(hint('Current file & Android resources'),...results.slice(0,300).map(hit))
     if ($('side').hidden || results.length >= 300) return
@@ -324,7 +407,17 @@ function drawList() {
     searchTimer = setTimeout(async () => {
       const edits = Object.fromEntries(modified().filter(f=>/\.(java|kt)$/.test(f.path)).map(f=>[f.path,f.text]))
       try {
-        const {symbols} = await api('code',{action:'symbols',edits})
+        // Only the first resource symbols of a huge project are held here.
+        if (index.truncated && q) {
+          const more = await api('index',{query:q})
+          if (id !== lookup || key !== project.key) return
+          const seen = new Set(results.map(s => s.path+':'+s.line+':'+s.name))
+          const extra = more.symbols.filter(s => !seen.has(s.path+':'+s.line+':'+s.name)).slice(0,300-results.length)
+          results.push(...extra)
+          list.append(...extra.map(hit))
+          if (results.length >= 300) return
+        }
+        const {symbols} = await api('code',{action:'symbols',edits,query:q})
         if (id !== lookup || key !== project.key) return
         const matches = symbols.filter(s => s.path !== current?.path && s.name.toLowerCase().includes(q.toLowerCase()))
         if (matches.length) list.append(hint('Project declarations'),...matches.slice(0,300-results.length).map(hit))
@@ -337,10 +430,19 @@ function drawList() {
     if (!q) return list.append(hint('Search project files, including unsaved tabs.'))
     searchTimer = setTimeout(async () => {
       const edits = Object.fromEntries(modified().map(f=>[f.path,f.text]))
-      const {hits,skipped} = await api('search',{query:q,edits})
-      if (id !== lookup) return
-      list.replaceChildren(hint(hits.length+(hits.length===200?'+':'')+' matches'+(skipped?' · '+skipped+' skipped':'')),...hits.map(hit))
-    },project.files.length < 100 ? 60 : 150)
+      const hits = [], key = project.key
+      let skipped = 0, cursor
+      // A large project is searched in steps. Matches appear as they are found.
+      do {
+        const step = await api('search',{query:q,edits,...(cursor ? {cursor,found:hits.length} : {})})
+        if (id !== lookup || key !== project.key) return
+        hits.push(...step.hits)
+        skipped += step.skipped
+        cursor = step.next
+        list.replaceChildren(hint(hits.length+(hits.length===200?'+':'')+' matches'+(skipped?' · '+skipped+' skipped':'')+
+          (cursor?' · searching…':'')),...hits.map(hit))
+      } while (cursor && hits.length < 200)
+    },project.files.length < 100 && !project.partial ? 60 : 150)
   }
 }
 function showSide(name, toggle = false) {
@@ -390,20 +492,28 @@ function preview() {
   if (compose) renderComposePreview($('preview'),compose,values)
   else renderPreview($('preview'),tabs.get(layout)?.text ?? resources.get(layout) ?? '',values)
 }
+function known(path) { return project.partial || paths.has(path) }
+function adopt(info) {
+  project = info
+  paths = new Set(info.files)
+  folders = new Map()
+  listed = new Set()
+  if (info.partial) loadFolder('').catch(warn)
+}
 async function refresh() {
   const key = project.key
   const info = await api('refresh')
   if (key !== project.key) return
-  project = info
+  adopt(info)
   drawList()
   reindex()
-  const paths = project.files.filter(p=>/res\/(values|drawable|layout)\/.*\.xml$/.test(p)).slice(0,100)
+  const wanted = project.files.filter(p=>/res\/(values|drawable|layout)\/.*\.xml$/.test(p)).slice(0,100)
   const options = layouts()
   layout = options.includes(layout)?layout:options[0]
   $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
   $('layout').value = layout || ''
-  if (layout && !paths.includes(layout)) paths.push(layout)
-  const reads = await Promise.allSettled(paths.map(async p=>[p,(await api('read',{path:p})).text]))
+  if (layout && !wanted.includes(layout)) wanted.push(layout)
+  const reads = await Promise.allSettled(wanted.map(async p=>[p,(await api('read',{path:p})).text]))
   if (key !== project.key) return
   resources.clear()
   for (const r of reads) if (r.status === 'fulfilled') resources.set(...r.value)
@@ -478,12 +588,16 @@ async function loadProject(info) {
   vcs.reset()
   ++generation
   ++scan
+  indexing()
   clearTimeout(analysisTimer)
   stopDebugPolling()
   wireless.close()
   profiler.reset()
   endScreen()
   project = info
+  paths = new Set(info.files || [])
+  folders = new Map()
+  listed = new Set()
   $('home').hidden = !!info.root
   document.body.classList.toggle('starting',!info.root)
   if (!info.root) return setup.welcome()
@@ -547,6 +661,9 @@ async function virtual(action) {
 document.addEventListener('visibilitychange',()=>{
   if (!document.hidden && tool==='Devices') refreshDevices()
 })
+// Files changed by other programs are picked up when the window returns.
+// Unchanged files are verified by their stamps and never read again.
+window.addEventListener('focus',() => { if (project?.root && $('indexing').hidden) reindex().catch(warn) })
 async function refreshDevices() {
   const id = ++deviceQuery
   clearTimeout(bootTimer)
@@ -705,7 +822,7 @@ async function execute(action,avd,emulatorSerial) {
     const key = project.key
     const tools = await api('tools')
     if (key !== project.key) return
-    const kotlin = project.files.some(p => p.endsWith('.kt'))
+    const kotlin = project.partial || project.files.some(p => p.endsWith('.kt'))
     if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) {
       return setup.open(kotlin ? 'kotlin' : 'java')
     }
