@@ -29,7 +29,6 @@ function project(t, language = 'java') {
     fs.writeFileSync(file(name), data)
   }
   Object.assign(env, {BS_PROJECT:root, BS_KEY:'forge', BS_BIN:process.env.BS_BIN || env.BS_BIN,
-    JAVA_TOOL_OPTIONS:'-XX:ActiveProcessorCount=2 -XX:+UseSerialGC -XX:TieredStopAtLevel=1',
     PATH:tools + path.delimiter + process.env.PATH})
   for (const name of ['JAVA_HOME','BS_ANDROID_JAR','BS_KOTLIN_CP','BS_KOTLIN_STDLIB','BS_R8']) {
     if (process.env[name]) env[name] = process.env[name]
@@ -135,7 +134,8 @@ test('Java edits, generated resource IDs, assets and deleted classes reach the s
   for (const label of ['Next01','Next02']) {
     write(activity, original.replace('"Resume"', '"' + label + '"'))
     fs.utimesSync(file(activity), stamp, stamp)
-    verified()
+    const log = verified()
+    if (!release) assert.match(log, /Resource cache hit/)
     assert.ok(inspect().method('MainActivity.pause').includes('"' + label + '"'), label)
   }
 
@@ -178,7 +178,11 @@ test('mixed Kotlin and Java edits keep stdlib definitions and both method bodies
     write(activity, original.replace('"Resume"', 'listOf("' + kt + '", Helper.label(this)).joinToString()'))
     write(helper, 'package com.example.orbit; public class Helper { ' +
       'public static String label(MainActivity screen) { return "' + javaLabel + '"; } }')
-    verified()
+    const log = verified()
+    if (!release && kt !== 'Kotlin01') {
+      assert.match(log, /Resource cache hit/)
+      assert.match(log, /D8 libraries reused/)
+    }
     const {classes, method} = inspect()
     for (const type of ['com/example/orbit/Helper', 'kotlin/jvm/internal/Intrinsics',
       'kotlin/collections/CollectionsKt___CollectionsKt']) assert.ok(classes.includes(type), type)
@@ -265,11 +269,15 @@ set -e
 if [ "$1" = dump ] && [ "$2" = badging ]; then
   case "$HOOK" in
     edit) echo >> "$BS_PROJECT/app/src/main/res/values/strings.xml" ;;
+    jar) touch "$BS_PROJECT/app/libs/added.jar" ;;
     damage) echo >> "$3" ;;
     pause) touch "$BS_SESSION/ready"; exec sleep 30 ;;
   esac
 fi
 `, {mode:0o700})
+  fs.mkdirSync(file('app/libs'))
+  write('app/build.gradle', read('app/build.gradle') +
+    "\ndependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }\n")
   verified()
   const before = sha(fs.readFileSync(apk))
   const activity = java + 'MainActivity.java'
@@ -277,6 +285,9 @@ fi
   env.HOOK = 'edit'
   rejected(/inputs changed during compilation/i)
   if (!release) {
+    env.HOOK = 'jar'
+    rejected(/inputs changed during compilation/i)
+    fs.unlinkSync(file('app/libs/added.jar'))
     env.HOOK = 'damage'
     rejected(/APK changed during verification/)
   }
@@ -302,3 +313,42 @@ fi
   verified()
   assert.match(inspect().method('MainActivity.pause'), /"Current"/)
 })
+
+test('resource package and generated source must both match the private receipt',
+  {skip:sdk.skip || release}, t => {
+    const {file, write, read, verified, inspect, apk, run} = project(t)
+    const activity = java + 'MainActivity.java'
+    const original = read(activity)
+    verified()
+    for (const [name, label] of [['res.apk', 'FreshA'], ['R.java', 'FreshB']]) {
+      fs.appendFileSync(file('app/build/bloodroid.' + name), 'damage')
+      write(activity, original.replace('"Resume"', '"' + label + '"'))
+      assert.match(verified(), /Resource cache incomplete or changed/)
+      assert.ok(inspect().method('MainActivity.pause').includes('"' + label + '"'))
+    }
+    // A source-looking asset is still an input to aapt.
+    write(src + 'assets/sample.kt', 'sample')
+    assert.doesNotMatch(verified(), /Resource cache hit/)
+    assert.equal(run('unzip', '-p', apk, 'assets/sample.kt').toString(), 'sample')
+  })
+
+test('multidex XML edits restore all shards and rebuild after a corrupt secondary shard',
+  {skip:sdk.skip || release}, t => {
+    const {file, write, read, verified, apk, run} = project(t)
+    // Cross the DEX field limit with compact, real class files.
+    const fields = Array.from({length:11000}, (_, i) => 'f' + i).join(',')
+    for (let i = 0; i < 6; i++) {
+      write(java + 'Fields' + i + '.java', 'package com.example.orbit; class Fields' + i +
+        ' { public int ' + fields + '; }')
+    }
+    verified()
+    const shards = () => ['classes.dex', 'classes2.dex'].map(name => sha(run('unzip', '-p', apk, name)))
+    const before = shards()
+    write(values, read(values).replace('Focus timer', 'Focus multi'))
+    assert.match(verified(), /DEX cache hit/)
+    assert.deepEqual(shards(), before)
+    fs.appendFileSync(file('app/build/bloodroid2.dex'), 'corrupt')
+    write(values, read(values).replace('Focus multi', 'Focus restored'))
+    assert.match(verified(), /Cached DEX missing or changed/)
+    assert.deepEqual(shards(), before)
+  })

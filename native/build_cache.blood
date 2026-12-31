@@ -4,8 +4,6 @@ fn optional(files: &mut Vec<&str>, path: &str) {
 }
 
 fn tools(files: &mut Vec<&str>, kotlin: bool) {
-    files.push(apk.platform());
-    files.push(apk.tool("aapt"));
     files.push(apk.tool("apksigner"));
     files.push(apk.tool("zipalign"));
     files.push(sys.which("java"));
@@ -36,49 +34,66 @@ pub struct State {
     pub record: &str,
     pub all: &str,
     pub code: &str,
-    pub dex: &str,
+    pub dir: &str,
+    pub resources: &str,
 }
 
-fn disabled() -> State { State {file:"",record:"",all:"",code:"",dex:""} }
+fn disabled() -> State { State {file:"",record:"",all:"",code:"",dir:"",resources:""} }
 
 pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
     let data = sys.env("BS_DATA");
     let root = sys.env("BS_PROJECT");
-    if !data.starts_with("/") { return disabled(); }
+    if !data.starts_with("/") || sys.is_link(data) { return disabled(); }
     let mut files = artifact_digest.checksum();
     let options = files.len();
-    tools(&mut files, kotlin);
-    apk.extend(&mut files, libs);
+    // Resource tools and configuration are shared with the code key.
+    files.push(apk.platform());
+    files.push(apk.tool("aapt"));
     optional(&mut files, sys.join(root, "settings.gradle"));
     optional(&mut files, sys.join(root, "app/build.gradle"));
+    let shared = files.len() - options;
+    tools(&mut files, kotlin);
+    apk.extend(&mut files, libs);
+    let src = sys.join(root,"app/src/main");
+    let mut resources: Vec<&str> = Vec.new();
     let mut i: usize = 0;
     while i < inputs.len() {
         let path = inputs[i];
-        if path.ends_with(".java") || path.ends_with(".kt") { files.push(path); }
+        if path.starts_with(sys.join(src,"java/")) || path.starts_with(sys.join(src,"kotlin/")) {
+            files.push(path);
+        } else { resources.push(path); }
         i += 1;
     }
     let code_count = files.len() - options;
     files.push(apk.key_path());
-    apk.extend(&mut files, inputs);
+    apk.extend(&mut files, &resources);
     // One batch. A failed, oversized or truncated digest list disables reuse.
     let list = sys.run(&files, "", "", 30000, 1048576);
-    if list.code != 0 || list.truncated || str_len(list.out) == 0 { return disabled(); }
+    if list.code != 0 || list.truncated || list.timed_out || str_len(list.out) == 0 { return disabled(); }
     let mut cut: usize = 0;
+    let mut prefix: usize = 0;
+    let mut code_end: usize = 0;
     i = 0;
-    while i < code_count {
+    while i <= code_count {
         cut = scaffold.find(list.out, cut, "\n") + 1;
         if cut > str_len(list.out) as usize { return disabled(); }
         i += 1;
+        if i == shared { prefix = cut; }
+        if i == code_count { code_end = cut; }
     }
     let folder = sys.join(data, "build-cache");
     let key = artifact_digest.hash(root);
     if str_len(key) == 0 || sys.is_link(folder) || !sys.mkdirs(folder) { return disabled(); }
     let file = sys.join(folder, str_concat(key, ".json"));
+    if sys.is_link(file) { return disabled(); }
     let raw_record = sys.read(file, 8192);
     let record = if json.valid(raw_record) { raw_record } else { "" };
-    let code = str_concat("direct-v2\n",sys.slice(list.out,0,cut));
-    let all = artifact_digest.hash(str_concat("direct-v2\n",list.out));
-    State { file:file, record:record, all:all, code:code, dex:sys.join(root,"app/build/bloodroid.dex") }
+    let version = "direct-v3\n";
+    let code = str_concat(version,sys.slice(list.out,0,code_end));
+    let all = artifact_digest.hash(str_concat(version,list.out));
+    let resources_key = artifact_digest.hash(json.cat(version,sys.slice(list.out,0,prefix),
+        sys.slice(list.out,cut,str_len(list.out) as usize)));
+    State { file:file, record:record, all:all, code:code, dir:sys.join(root,"app/build"), resources:resources_key }
 }
 
 fn matches(value: &str, expected: &str) -> bool {
@@ -101,30 +116,108 @@ pub fn dex_key(state: &State, generated: &Vec<&str>) -> &str {
     artifact_digest.hash(str_concat(state.code,resource_ids))
 }
 
-pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
-    if !matches(key,json.get(state.record,"code")) || sys.is_link(state.dex) || !sys.is_file(state.dex) {
-        return false;
-    }
-    let dest = sys.join(work,"classes.dex");
-    let mut copy = apk.command("/bin/cp");
-    copy.push(state.dex); copy.push(dest);
-    if sys.run(&copy,work,"",5000,4096).code == 0 &&
-       matches(artifact_digest.content(dest),json.get(state.record,"dex")) { return true; }
-    sys.remove(dest);
-    false
+fn copy_file(source: &str, dest: &str) -> bool {
+    if sys.is_link(source) || !sys.is_file(source) || sys.exists(dest) || sys.is_link(dest) { return false; }
+    let mut args = apk.command("/bin/cp");
+    args.push(source); args.push(dest);
+    let result = sys.run(&args,"","",10000,4096);
+    result.code == 0 && !result.timed_out
 }
 
-pub fn save(state: &State, key: &str, work: &str, result: &str, signed_hash: &str) {
-    if str_len(state.all) == 0 || !json.boolval(result,"ok") { return; }
-    let mut dex = "";
-    let staged = sys.join(work,"classes.dex");
-    if str_len(key) > 0 && !sys.is_file(sys.join(work,"classes2.dex")) {
-        dex = artifact_digest.content(staged);
-        if !sys.rename(staged,state.dex) { dex = ""; }
+// aapt add mutates unsigned.apk. Only preserve a pristine resource package,
+// and only use generated Java and the package together from the same record.
+pub fn resources(state: &State, src: &str, work: &str, id: &str, log: &mut String) -> &str {
+    let package = sys.join(work,"unsigned.apk");
+    let gen_dir = sys.join(work,"gen");
+    let java = sys.join(gen_dir,"R.java");
+    if matches(state.resources,json.get(state.record,"resources")) && sys.mkdirs(gen_dir) {
+        if copy_file(sys.join(state.dir,"bloodroid.res.apk"),package) &&
+           copy_file(sys.join(state.dir,"bloodroid.R.java"),java) &&
+           matches(artifact_digest.content(package),json.get(state.record,"resApk")) &&
+           matches(artifact_digest.content(java),json.get(state.record,"resJava")) {
+            log.push_str("Resource cache hit. Verified resources and R.java.\n");
+            return "";
+        }
+        sys.remove(package);
+        sys.remove(java);
+        log.push_str("Resource cache incomplete or changed. Rebuilding.\n");
     }
+    let error = apk.resources(src,work,id);
+    if str_len(error) == 0 && str_len(state.all) > 0 {
+        let backup = sys.join(work,"resources.apk");
+        if !copy_file(package,backup) { sys.remove(backup); }
+    }
+    error
+}
+
+fn dex_path(dir: &str, base: &str, index: i32) -> &str {
+    let suffix = if index == 1 { "" } else { int_to_string(index) };
+    sys.join(dir,json.cat(base,suffix,".dex"))
+}
+
+// The private record contains one 64-byte digest per ordered DEX.
+// Remove every partial copy before handing the work directory to D8.
+pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
+    if !matches(key,json.get(state.record,"code")) { return false; }
+    let hashes = json.get(state.record,"dex");
+    let count = str_len(hashes);
+    if count == 0 || count % 64 != 0 || count > 4096 { return false; }
+    let mut i = 1;
+    let mut pos: usize = 0;
+    while pos < count as usize {
+        let dest = dex_path(work,"classes",i);
+        if !copy_file(dex_path(state.dir,"bloodroid",i),dest) ||
+           !matches(artifact_digest.content(dest),sys.slice(hashes,pos,pos+64)) {
+            while i > 0 {
+                sys.remove(dex_path(work,"classes",i));
+                i -= 1;
+            }
+            return false;
+        }
+        i += 1;
+        pos += 64;
+    }
+    true
+}
+
+fn save_dex(state: &State, work: &str) -> &str {
+    let mut hashes = String.new();
+    let mut i = 1;
+    loop {
+        let staged = dex_path(work,"classes",i);
+        if !sys.is_file(staged) { break; }
+        let digest = artifact_digest.content(staged);
+        if i > 64 || str_len(digest) != 64 || !sys.rename(staged,dex_path(state.dir,"bloodroid",i)) {
+            return "";
+        }
+        hashes.push_str(digest);
+        i += 1;
+    }
+    hashes.as_str()
+}
+
+pub fn save(state: &State, key: &str, work: &str, result: &str, generated: &Vec<&str>) {
+    if str_len(state.all) == 0 || !json.boolval(result,"ok") { return; }
+    let signed_hash = json.get(result,"sha256");
+    let dex = if str_len(key) > 0 { save_dex(state,work) } else { "" };
     let mut record = String.new();
     record.push_str(json.cat("{\"inputs\":",json.quote(state.all),",\"code\":"));
     record.push_str(json.cat(json.quote(key),",\"dex\":",json.quote(dex)));
+    let backup = sys.join(work,"resources.apk");
+    if generated.len() == 1 && generated[0].ends_with("/R.java") {
+        let mut pkg = json.get(state.record,"resApk");
+        let mut java = json.get(state.record,"resJava");
+        if sys.is_file(backup) {
+            pkg = artifact_digest.content(backup);
+            java = artifact_digest.content(generated[0]);
+            if !sys.rename(backup,sys.join(state.dir,"bloodroid.res.apk")) ||
+               !sys.rename(generated[0],sys.join(state.dir,"bloodroid.R.java")) { pkg = ""; }
+        } else if !matches(state.resources,json.get(state.record,"resources")) { pkg = ""; }
+        if str_len(pkg) == 64 && str_len(java) == 64 {
+            record.push_str(json.cat(",\"resources\":",json.quote(state.resources),",\"resApk\":"));
+            record.push_str(json.cat(json.quote(pkg),",\"resJava\":",json.quote(java)));
+        }
+    }
     record.push_str(json.cat(",\"apk\":",json.quote(signed_hash),",\"package\":"));
     record.push_str(json.cat(json.field(result,"package"),",\"activity\":",json.field(result,"activity")));
     record.push_str("}");

@@ -179,7 +179,7 @@ test('only the declared local class JARs are compiled, dexed and cached', {
   assert.match(build().log, /APK cache hit/)
   makeJar('Second')
   const edited = build()
-  assert.doesNotMatch(edited.log, /cache hit/)
+  assert.doesNotMatch(edited.log, /(?:APK|DEX) cache hit/)
   assert.ok(verify(edited).includes('Llib/Dependency$Second;'))
 })
 
