@@ -29,6 +29,8 @@ you know what its build scripts do. [Apply changes](deploy.md) can leave an
 unchanged app running. A changed APK can require installation and a restart.
 
 Use **Devices → View screen** to [control the display](mirror-ui.md).
+![Android 9 guest showing the new caption after Apply](images/android-live.png)
+
 Choose **Debug** to attach JDB to a debuggable Java app. The Debug panel
 queues commands in order and polls less often when hidden.
 
@@ -42,12 +44,17 @@ new requests. The two-minute charts show only counters available to ADB.
   the UID can contribute traffic. Missing values mean unavailable counters
   or a new baseline. The first sample cannot establish a rate.
 
+![Profiler sampling the generated app on Android 9](images/android-profiler.png)
+
 ## Desktop checks
 
 After the native build, run `npm run test:mirror` on a Linux desktop with
 Electron installed. It uses an offline 720 × 1280 fixture, checks the live
 and snapshot paths, and reports matched frame times including readback.
 These measurements do not estimate physical USB latency.
+Set `BS_MIRROR_HZ=60` to send the same encoded frames at 60 Hz. The default
+is 30 Hz. The tap measurement includes the fixture process startup. Its
+second timestamp includes the video response and window readback.
 
 For the optional Android 9 check, start a disposable Studio guest first.
 Set `XDG_DATA_HOME` to the directory containing `bloodroid-studio`, use

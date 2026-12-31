@@ -28,6 +28,10 @@ fn line(a: &str, b: &str) -> &str {
     json.cat(a,"\n",b)
 }
 
+fn elapsed(label: &str, start: i64) -> &str {
+    json.cat(label," · ",str_concat(int_to_string((sys.now_ms() - start) as i32)," ms"))
+}
+
 fn command(t: &Phone) -> Vec<&str> {
     let mut args: Vec<&str> = Vec.new();
     args.push(t.adb); args.push("-s"); args.push(t.serial);
@@ -176,6 +180,7 @@ pub fn run(adb: &str, serial: &str, cwd: &str, artifact: &str, component: &str, 
         if fast { log = line(log,"Requesting ADB fast deploy. Android may use a full install."); }
         else { log = line(log,"Full install. No verified compatible fast deploy baseline."); }
         if artifact_digest.content(file) != sha { return fail("APK changed before installation. Build again."); }
+        let install_start = sys.now_ms();
         let mut installed = install(&t,file,fast);
         if fast && !confirm(&installed,true) && !installed.timed_out && !installed.truncated {
             log = line(line(log,output(&installed)),"Fast deploy failed. Retrying with a full install.");
@@ -185,6 +190,7 @@ pub fn run(adb: &str, serial: &str, cwd: &str, artifact: &str, component: &str, 
         log = line(log,output(&installed));
         if installed.timed_out { return fail(line(log,"ADB install timed out.")); }
         if !confirm(&installed,true) { return fail(line(log,"ADB did not confirm installation.")); }
+        log = line(log,elapsed("Install",install_start));
         state = inspect(&t);
         if !state.sha.is_empty() && state.sha != sha {
             return fail(line(log,"Installed APK does not match the verified build. Launch cancelled."));
@@ -201,8 +207,10 @@ pub fn run(adb: &str, serial: &str, cwd: &str, artifact: &str, component: &str, 
     else {
         let ms = if cwd.is_empty() { 30000 } else { 90000 };
         let cmd = if reuse { "am start -W --activity-single-top -n " } else { "am start -W -n " };
+        let launch_start = sys.now_ms();
         let launch = query(&t,str_concat(cmd,component),ms);
         log = line(log,output(&launch));
+        log = line(log,elapsed("Launch",launch_start));
         if !confirm(&launch,false) { return fail(line(log,"Android did not confirm launch.")); }
     }
     if !state.sha.is_empty() {

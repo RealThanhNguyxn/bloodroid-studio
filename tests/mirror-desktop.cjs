@@ -41,6 +41,7 @@ async function verifyDeployment() {
   }
   async function execute(action) {
     assert.equal(await js("document.querySelector('#device').value"),'@studio')
+    const started = now()
     await click('[data-action='+action+']')
     if (action==='run') {
       await until('trust dialog',()=>js("document.querySelector('#dialog').open"))
@@ -48,7 +49,7 @@ async function verifyDeployment() {
     }
     await until('deploy finished',()=>js("!document.body.classList.contains('busy') && !document.querySelector('#dialog').open"),540000)
     const log = await js("document.querySelector('#output').innerText")
-    console.log(action,log)
+    console.log(action, 'to completion ms', now()-started, log)
     assert.equal(await js("document.querySelector('#status').textContent"),action+' completed')
     return log
   }
@@ -60,8 +61,16 @@ async function verifyDeployment() {
   const strings = 'app/src/main/res/values/strings.xml'
   const caption = f.read(strings)
   assert.match(caption,/One task at a time\./)
+  const editStarted = now()
   f.write(strings,caption.replace('One task at a time.','Time to focus.'))
   assert.match(await execute('apply'),/Apply requires installation and app relaunch/)
+  console.log('Edit to confirmed launch ms',now()-editStarted)
+  // Android-x86 has no controlling tty. Keep the hierarchy on the guest.
+  const ui = adb(`file=$(mktemp /data/local/tmp/studio-check-XXXXXX) || exit 1
+    trap 'rm "$file"' EXIT
+    uiautomator dump "$file" >/dev/null && grep -qF 'Time to focus.' "$file" && echo changed`)
+  assert.equal(ui,'changed','Changed caption missing from Android UI')
+  console.log('Edit to UI verification including hierarchy dump ms',now()-editStarted)
   assert.notEqual(installed(),original)
   assert.notEqual(pid(),first)
   await click('[data-tool=Profiler]')
@@ -269,11 +278,12 @@ async function readId(box, starting = false) {
 async function sampleFrames(box,pid) {
   const mirror = []
   await delay(50)
-  const start = now()+300, end = start+2000
+  const hz = process.env.BS_MIRROR_HZ === '60' ? 60 : 30
+  const start = now()+150, end = start+60000/hz
   while (now() < end+500) {
     const id = await readId(box)
     mirror.push([id,now()])
-    await delay(8)
+    await delay(1)
   }
   const source = events().filter(e => e.pid === pid && e.id).map(e => [e.id,e.ms])
   const trace = {source,mirror,start,end}
@@ -291,10 +301,18 @@ async function touch(box, serial) {
   const n = inputs().length
   const sent = now()
   await gesture(start)
-  await until('tap', () => inputs().length > n)
+  while (inputs().length <= n) {
+    assert.ok(now()-sent < 12000,'Missing tap')
+    await delay(2)
+  }
   assert.deepEqual(inputs()[n], ['-s',serial,'shell','input','tap',...expected(start).map(String)])
   if (serial === 'video') {
-    await until('new pixels after static interval', async () => (await readId(box)) < 25)
+    const received = events().filter(e=>e.args?.[3]==='input')[n].ms
+    console.log('Synthetic tap to ADB fixture entry ms',received-sent)
+    while ((await readId(box)) >= 25) {
+      assert.ok(now()-sent < 12000,'No response to tap')
+      await delay(1)
+    }
     console.log('Synthetic tap to observed fixture response ms',now()-sent)
   }
   await gesture(start,end)

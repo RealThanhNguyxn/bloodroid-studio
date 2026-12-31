@@ -93,20 +93,22 @@ async function stream(serial) {
     }
     return
   }
+  const hz = process.env.BS_MIRROR_HZ === '60' ? 60 : 30
+  const start = performance.now()
   let id = 0
   for (const frame of units()) {
     record({id:++id, ms:Number(process.hrtime.bigint()) / 1e6})
     out.write(frame)
-    await delay(33)
+    await delay(Math.max(0,start + id*1000/hz - performance.now()))
   }
   // Android can be silent indefinitely while the display is static.
-  while (!fs.existsSync(root + '/wake')) await delay(50)
+  while (!fs.existsSync(root + '/wake')) await delay(2)
   out.write(Buffer.concat(units().slice(0,24)))
   setInterval(() => {}, 1000)
 }
 
 async function adb(args) {
-  record({args})
+  record({args,ms:Number(process.hrtime.bigint()) / 1e6})
   if (args.join(' ') === 'version') return console.log('Android Debug Bridge version 1.0.41')
   if (args.join(' ') === 'devices -l') {
     console.log('List of devices attached')
