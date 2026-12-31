@@ -180,14 +180,14 @@ pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
     true
 }
 
-fn save_dex(state: &State, work: &str) -> &str {
+fn dex_hashes(work: &str) -> &str {
     let mut hashes = String.new();
     let mut i = 1;
     loop {
         let staged = dex_path(work,"classes",i);
         if !sys.is_file(staged) { break; }
         let digest = artifact_digest.content(staged);
-        if i > 64 || str_len(digest) != 64 || !sys.rename(staged,dex_path(state.dir,"bloodroid",i)) {
+        if i > 64 || str_len(digest) != 64 {
             return "";
         }
         hashes.push_str(digest);
@@ -196,10 +196,37 @@ fn save_dex(state: &State, work: &str) -> &str {
     hashes.as_str()
 }
 
-pub fn save(state: &State, key: &str, work: &str, result: &str, generated: &Vec<&str>) {
+// Pin the exact pre-package bytes. Do not derive trusted hashes from
+// cache files or from leftovers in the work directory after signing.
+pub struct Stages {
+    pub dex: &str,
+    pub package: &str,
+    pub java: &str,
+}
+
+pub fn capture(state: &State, key: &str, work: &str, generated: &Vec<&str>) -> Stages {
+    let mut stages = Stages {dex:"",package:"",java:""};
+    if str_len(state.all) == 0 { return stages; }
+    if str_len(key) > 0 { stages.dex = dex_hashes(work); }
+    if generated.len() == 1 && generated[0].ends_with("/R.java") {
+        stages.package = artifact_digest.content(sys.join(work,"unsigned.apk"));
+        stages.java = artifact_digest.content(generated[0]);
+    }
+    stages
+}
+
+pub fn save(state: &State, key: &str, work: &str, result: &str, generated: &Vec<&str>, stages: &Stages) {
     if str_len(state.all) == 0 || !json.boolval(result,"ok") { return; }
     let signed_hash = json.get(result,"sha256");
-    let dex = if str_len(key) > 0 { save_dex(state,work) } else { "" };
+    let mut dex = stages.dex;
+    let mut i = 1;
+    while i <= (str_len(dex) / 64) as i32 {
+        if !sys.rename(dex_path(work,"classes",i),dex_path(state.dir,"bloodroid",i)) {
+            dex = "";
+            break;
+        }
+        i += 1;
+    }
     let mut record = String.new();
     record.push_str(json.cat("{\"inputs\":",json.quote(state.all),",\"code\":"));
     record.push_str(json.cat(json.quote(key),",\"dex\":",json.quote(dex)));
@@ -208,8 +235,8 @@ pub fn save(state: &State, key: &str, work: &str, result: &str, generated: &Vec<
         let mut pkg = json.get(state.record,"resApk");
         let mut java = json.get(state.record,"resJava");
         if sys.is_file(backup) {
-            pkg = artifact_digest.content(backup);
-            java = artifact_digest.content(generated[0]);
+            pkg = stages.package;
+            java = stages.java;
             if !sys.rename(backup,sys.join(state.dir,"bloodroid.res.apk")) ||
                !sys.rename(generated[0],sys.join(state.dir,"bloodroid.R.java")) { pkg = ""; }
         } else if !matches(state.resources,json.get(state.record,"resources")) { pkg = ""; }

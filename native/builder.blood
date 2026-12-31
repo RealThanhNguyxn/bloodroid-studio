@@ -195,6 +195,7 @@ fn direct(suffix: &str, src: &str, work: &str, id: &str, output: &str, libs: &mu
         apk.timing(log, "DEX", dex);
         if str_len(dex_error) > 0 { return apk.fail(dex_error); }
     }
+    let stages = build_cache.capture(&state,key,work,&generated);
     let pack_error = apk.pack(work, log);
     if str_len(pack_error) > 0 { return apk.fail(pack_error); }
     let staged = sys.join(work,"signed.apk");
@@ -213,7 +214,7 @@ fn direct(suffix: &str, src: &str, work: &str, id: &str, output: &str, libs: &mu
     if linked(output,sys.env("BS_PROJECT")) || !sys.rename(staged,output) {
         return apk.fail("Cannot publish debug APK");
     }
-    build_cache.save(&state,key,work,result,&generated);
+    build_cache.save(&state,key,work,result,&generated,&stages);
     apk.timing(log, "Recheck inputs, publish and save cache", publish);
     apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"),digest)
 }
