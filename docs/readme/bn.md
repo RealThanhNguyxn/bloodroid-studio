@@ -10,18 +10,34 @@ Android SDK ছাড়াও অফলাইনে Java, Kotlin ও XML ফা
 
 | প্ল্যাটফর্ম | ডাউনলোড | ইনস্টলেশন |
 | --- | --- | --- |
-| Ubuntu 24.04 · amd64 · **0.3.0** | [`bloodroid-studio_0.3.0_amd64.deb`][ubuntu]<br>95.6 MiB | ফাইলটি [App Center][install] দিয়ে খুলুন। প্রাথমিক Java প্রোজেক্টটি অফলাইনে বিল্ড করার জন্য প্রয়োজনীয় টুলগুলো Ubuntu ইনস্টল করে দেয়। |
-| macOS 13+ · Apple Silicon · **0.3.0** | [`Bloodroid-Studio-0.3.0-arm64.tar.xz`][mac-arm]<br>80.2 MiB | আর্কাইভ থেকে ফাইলগুলো বের করে **Bloodroid Studio.app** টেনে Applications ফোল্ডারে রাখুন। |
-| macOS 13+ · Intel · **0.3.0** | [`Bloodroid-Studio-0.3.0-x64.tar.xz`][mac-intel]<br>88.9 MiB | আর্কাইভ থেকে ফাইলগুলো বের করে **Bloodroid Studio.app** টেনে Applications ফোল্ডারে রাখুন। |
+| Ubuntu 24.04 · amd64 · **0.3.1** | [`bloodroid-studio_0.3.1_amd64.deb`][ubuntu]<br>95.6 MiB | ফাইলটি [App Center][install] দিয়ে খুলুন। প্রাথমিক Java প্রোজেক্টটি অফলাইনে বিল্ড করার জন্য প্রয়োজনীয় টুলগুলো Ubuntu ইনস্টল করে দেয়। |
+| macOS 13+ · Apple Silicon · **0.3.1** | [`Bloodroid-Studio-0.3.1-arm64.tar.xz`][mac-arm]<br>80.2 MiB | আর্কাইভ থেকে ফাইলগুলো বের করে **Bloodroid Studio.app** টেনে Applications ফোল্ডারে রাখুন। |
+| macOS 13+ · Intel · **0.3.1** | [`Bloodroid-Studio-0.3.1-x64.tar.xz`][mac-intel]<br>89.0 MiB | আর্কাইভ থেকে ফাইলগুলো বের করে **Bloodroid Studio.app** টেনে Applications ফোল্ডারে রাখুন। |
 | Windows · x64 · পোর্টেবল · **0.2.0** | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | পুরো আর্কাইভটি `C:\Bloodroid`-এর মতো ছোট কোনো স্থানীয় পাথে এক্সট্র্যাক্ট করুন যেখানে শুধু ASCII অক্ষর রয়েছে। প্রোজেক্টের পাথেও শুধু ASCII অক্ষর ব্যবহার করুন। `Bloodroid Studio.exe` চালু করুন। |
 
-[SHA256SUMS · 0.3.0][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [সোর্স কোড (0.3.0 tar.gz)][source]
+[SHA256SUMS · 0.3.1][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [সোর্স কোড (0.3.1 tar.gz)][source]
 
-[GitHub Releases][releases] থেকে ম্যানুয়ালি আপডেট করুন। Ubuntu ও macOS-এর জন্য 0.3.0 সংস্করণে যাচাই করা বিল্ড ধাপ পুনর্ব্যবহার, ডিভাইসের স্ক্রিন মিররিং, উন্নত ডিপ্লয়মেন্ট, কোড নেভিগেশন, Compose প্রিভিউ ও স্থানীয় Git কমিটের সুবিধা রয়েছে। Bash টার্মিনাল শুধু Linux-এ পাওয়া যায়।
+[GitHub Releases][releases] থেকে ম্যানুয়ালি আপডেট করুন। Ubuntu ও macOS-এর জন্য 0.3.1 সংস্করণে যাচাই করা বিল্ড ধাপ পুনর্ব্যবহার, ডিভাইসের স্ক্রিন মিররিং, উন্নত ডিপ্লয়মেন্ট, কোড নেভিগেশন, Compose প্রিভিউ ও স্থানীয় Git কমিটের সুবিধা রয়েছে। Bash টার্মিনাল শুধু Linux-এ পাওয়া যায়। Windows বিল্ড নতুন বড়-প্রোজেক্ট ইঞ্জিন সমর্থন না করা পর্যন্ত Windows 0.2.0 সংস্করণেই থাকবে।
 
 **প্রিভিউ সংস্করণ।** [macOS অ্যাপগুলোতে][mac] অ্যাড হক স্বাক্ষর রয়েছে। Apple এগুলো নোটারাইজ করেনি, তাই Gatekeeper এগুলো চালু হতে বাধা দিতে পারে। Windows বিল্ডটি স্বাক্ষরবিহীন এবং কেবল Wine-এ পরীক্ষা করা হয়েছে। শুধু বিশ্বস্ত বিল্ড খুলুন।
 
 ![Orbit-এর XML লেআউট সম্পাদনার সময় পাশেই দেখা যাচ্ছে লাইভ প্রিভিউ][workspace]
+
+## বড় প্রোজেক্ট · Bloodroid Studio 0.3.1
+
+এখন যেকোনো আকারের প্রোজেক্ট খোলা যায়। 10,000 ফাইলের সীমা আর নেই। Studio ইনডেক্স ডিস্কে সংরক্ষণ করে, শুধু পরিবর্তিত ফাইলগুলো আবার পড়ে এবং আপনি সম্পাদনা চালিয়ে যাওয়ার সময় পটভূমিতে ইনডেক্স তৈরি করে।
+
+| পরিমাপ | 0.3.0 | 0.3.1 |
+| --- | ---: | ---: |
+| সবচেয়ে বড় যে প্রোজেক্ট খোলা যায় | 10,000 ফাইল | কোনো সীমা নেই। 100,000 ফাইল দিয়ে পরীক্ষিত |
+| Thunderbird for Android-এর প্রথম ইনডেক্স (8,695 ফাইল) | 14.2 s | 1.33 s |
+| 22.8 MB রিসোর্স XML-এর জন্য ইনডেক্সের মেমরি | 6,375 MiB | 84 MiB |
+| 100,000 ফাইলের প্রথম ইনডেক্স | সম্ভব নয় | 37 s · 104 MiB |
+| অপরিবর্তিত 100,000 ফাইলের ওপর পরবর্তী পাস | সম্ভব নয় | 0.43 s |
+
+![100,000 ফাইলের প্রোজেক্টে একটি Kotlin ফাইল সম্পাদনা চলছে, স্ট্যাটাস বারে ইনডেক্সিংয়ের অগ্রগতি দেখা যাচ্ছে][indexing]
+
+চার কোরের একটি Linux VM-এ পরিমাপ করা হয়েছে। 100,000 ফাইলের প্রোজেক্টটি কৃত্রিমভাবে তৈরি। Windows 0.2.0-এ এই ইঞ্জিন নেই। [পরীক্ষার পদ্ধতি ও ফলাফল][perf]
 
 ## কর্মক্ষমতার বেঞ্চমার্ক · Bloodroid Studio 0.2.0
 
@@ -81,6 +97,7 @@ npm run test:desktop
 [install]: ../installer.md
 [mac]: ../../packaging/macos/README.md
 [workspace]: ../workspace.png
+[indexing]: ../images/large-project/editing-while-indexing.png
 [perf]: ../../perf/README.md
 [data]: ../../perf/orbit.json
 [verification]: ../verification.md
@@ -95,11 +112,11 @@ npm run test:desktop
 [tests]: ../../tests/README.md
 [desktop]: ../electron.md
 [router]: ../../native/router.blood
-[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio_0.3.0_amd64.deb
-[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-arm64.tar.xz
-[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-x64.tar.xz
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio_0.3.1_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-x64.tar.xz
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
-[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/SHA256SUMS
-[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio-0.3.0-source.tar.gz
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio-0.3.1-source.tar.gz
 [releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
 [win-checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
