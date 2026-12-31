@@ -10,18 +10,34 @@ Bloodroid Studio 是一款用於開發 Android 應用程式的桌面 IDE。Elect
 
 | 平台 | 下載 | 安裝方式 |
 | --- | --- | --- |
-| Ubuntu 24.04 · amd64 · **0.3.0** | [`bloodroid-studio_0.3.0_amd64.deb`][ubuntu]<br>95.6 MiB | 使用 [App Center][install] 開啟安裝套件。Ubuntu 會安裝離線建置 Java 範例專案所需的工具。 |
-| macOS 13+ · Apple Silicon · **0.3.0** | [`Bloodroid-Studio-0.3.0-arm64.tar.xz`][mac-arm]<br>80.2 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
-| macOS 13+ · Intel · **0.3.0** | [`Bloodroid-Studio-0.3.0-x64.tar.xz`][mac-intel]<br>88.9 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
+| Ubuntu 24.04 · amd64 · **0.3.1** | [`bloodroid-studio_0.3.1_amd64.deb`][ubuntu]<br>95.6 MiB | 使用 [App Center][install] 開啟安裝套件。Ubuntu 會安裝離線建置 Java 範例專案所需的工具。 |
+| macOS 13+ · Apple Silicon · **0.3.1** | [`Bloodroid-Studio-0.3.1-arm64.tar.xz`][mac-arm]<br>80.2 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
+| macOS 13+ · Intel · **0.3.1** | [`Bloodroid-Studio-0.3.1-x64.tar.xz`][mac-intel]<br>89.0 MiB | 解壓縮後，將 **Bloodroid Studio.app** 拖曳至 Applications 資料夾。 |
 | Windows · x64 · 免安裝版 · **0.2.0** | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | 將整個壓縮檔解壓縮至本機，選用較短且僅含 ASCII 字元的路徑，例如 `C:\Bloodroid`。專案路徑也只能包含 ASCII 字元。執行 `Bloodroid Studio.exe`。 |
 
-[SHA256SUMS · 0.3.0][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [原始碼 (0.3.0 tar.gz)][source]
+[SHA256SUMS · 0.3.1][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [原始碼 (0.3.1 tar.gz)][source]
 
-請透過 [GitHub Releases][releases] 手動更新。Ubuntu 和 macOS 版 0.3.0 支援重用已驗證的建置階段、裝置鏡像、改良的部署流程、程式碼導覽、Compose 預覽和本機 Git 提交。Bash 終端機僅適用於 Linux。
+請透過 [GitHub Releases][releases] 手動更新。Ubuntu 和 macOS 版 0.3.1 支援重用已驗證的建置階段、裝置鏡像、改良的部署流程、程式碼導覽、Compose 預覽和本機 Git 提交。Bash 終端機僅適用於 Linux。在 Windows 版本支援新的大型專案引擎之前，Windows 版仍為 0.2.0。
 
 **預覽版注意事項**　[macOS 版應用程式][mac] 採用臨時簽章（ad hoc），未經 Apple 公證，Gatekeeper 可能會阻止其執行。Windows 版沒有數位簽章，且僅在 Wine 環境下測試過。請只開啟來源可信的版本。
 
 ![編輯 Orbit 的 XML 版面配置時，右側顯示即時預覽][workspace]
+
+## 大型專案 · Bloodroid Studio 0.3.1
+
+現在可以開啟任何規模的專案。10,000 個檔案的上限已取消。Studio 會將索引儲存到磁碟，只重新讀取有變更的檔案，並在你繼續編輯時於背景建立索引。
+
+| 測量項目 | 0.3.0 | 0.3.1 |
+| --- | ---: | ---: |
+| 可開啟的最大專案 | 10,000 個檔案 | 沒有上限，已用 100,000 個檔案測試 |
+| Thunderbird for Android 首次建立索引（8,695 個檔案） | 14.2 s | 1.33 s |
+| 為 22.8 MB 資源 XML 建立索引時的記憶體 | 6,375 MiB | 84 MiB |
+| 100,000 個檔案首次建立索引 | 無法完成 | 37 s · 104 MiB |
+| 對 100,000 個未變更檔案再次掃描 | 無法完成 | 0.43 s |
+
+![在包含 100,000 個檔案的專案中編輯 Kotlin 檔案，狀態列顯示正在建立索引][indexing]
+
+數據在一台四核心 Linux 虛擬機器上測得。100,000 個檔案的專案為合成專案。Windows 版 0.2.0 不包含此引擎。[測試方法與結果][perf]
 
 ## 效能基準測試 · Bloodroid Studio 0.2.0
 
@@ -81,6 +97,7 @@ npm run test:desktop
 [install]: ../installer.md
 [mac]: ../../packaging/macos/README.md
 [workspace]: ../workspace.png
+[indexing]: ../images/large-project/editing-while-indexing.png
 [perf]: ../../perf/README.md
 [data]: ../../perf/orbit.json
 [verification]: ../verification.md
@@ -95,11 +112,11 @@ npm run test:desktop
 [tests]: ../../tests/README.md
 [desktop]: ../electron.md
 [router]: ../../native/router.blood
-[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio_0.3.0_amd64.deb
-[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-arm64.tar.xz
-[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-x64.tar.xz
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio_0.3.1_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-x64.tar.xz
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
-[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/SHA256SUMS
-[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio-0.3.0-source.tar.gz
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio-0.3.1-source.tar.gz
 [releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
 [win-checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
