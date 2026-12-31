@@ -21,6 +21,8 @@ pub struct Index {
     pub folders: usize,
     // Folders finished in this step, appended to the pass list on save.
     pub done: mem.Buf,
+    // The state as stored, so an unchanged pass writes nothing.
+    pub stored: mem.Buf,
 }
 
 pub struct Budget {
@@ -118,7 +120,9 @@ fn reset(s: &mut Index) {
 fn restore(s: &mut Index) {
     reset(s);
     let mut text = mem.new(512);
+    s.stored.len = 0;
     if mem.load(&mut text, file(s, "state"), 65536) && mem.starts(text.p, text.len, "bloodroid-index 2\n") {
+        mem.copy(&mut s.stored, text.p, text.len);
         let start = line(text.p, text.len, 1);
         let end = mem.until(text.p, text.len, start, 10);
         let quoted = json.quote(s.root);
@@ -137,12 +141,18 @@ fn restore(s: &mut Index) {
     mem.release(&mut text);
 }
 
-pub fn save(s: &mut Index) -> bool {
+// Add the folders finished in this step to the pass list.
+pub fn flush(s: &mut Index) -> bool {
     if s.done.len > 0 {
         if !mem.append(file(s, "dirs.new"), s.done.p, s.done.len) { return false; }
         s.listed += s.done.len;
         s.done.len = 0;
     }
+    true
+}
+
+pub fn save(s: &mut Index) -> bool {
+    if !flush(s) { return false; }
     let mut text = mem.new(512);
     mem.put(&mut text, "bloodroid-index 2\n");
     mem.put(&mut text, json.quote(s.root));
@@ -163,8 +173,13 @@ pub fn save(s: &mut Index) -> bool {
     mem.push(&mut text, 10);
     mem.number(&mut text, s.folders);
     mem.push(&mut text, 10);
-    let tmp = scratch(s, "state.tmp");
-    let ok = mem.publish(tmp, file(s, "state"), text.p, text.len);
+    let mut ok = true;
+    if !mem.same(text.p, text.len, s.stored.p, s.stored.len) {
+        let tmp = scratch(s, "state.tmp");
+        ok = mem.publish(tmp, file(s, "state"), text.p, text.len);
+        s.stored.len = 0;
+        if ok { mem.copy(&mut s.stored, text.p, text.len); }
+    }
     mem.release(&mut text);
     ok
 }
@@ -173,7 +188,7 @@ pub fn save(s: &mut Index) -> bool {
 pub fn open(root: &str) -> Index {
     let mut s = Index { ok: false, base: mem.new(512), stem: 0, tmp: mem.new(512), root: root,
         phase: 0, cursor: mem.new(256), seen: 0, changed: 0, total: 0, listed: 0, valid: 0,
-        folders: 0, done: mem.new(4096) };
+        folders: 0, done: mem.new(4096), stored: mem.new(512) };
     // Without a data folder the index lasts as long as the session.
     let shared = sys.env("BS_DATA");
     let data = if shared.starts_with("/") { shared } else { sys.env("BS_SESSION") };
@@ -465,8 +480,10 @@ pub fn finish(s: &mut Index) -> bool {
     mem.load(&mut fresh, file(s, "dirs.new"), 1073741824);
     let had = mem.load(&mut prior, file(s, "dirs"), 1073741824);
     let moved = !had || !mem.same(fresh.p, fresh.len, prior.p, prior.len);
-    let tmp = scratch(s, "dirs.new");
-    mem.rename(tmp, file(s, "dirs"));
+    if moved {
+        let tmp = scratch(s, "dirs.new");
+        mem.rename(tmp, file(s, "dirs"));
+    }
     mem.release(&mut fresh);
     mem.release(&mut prior);
     moved

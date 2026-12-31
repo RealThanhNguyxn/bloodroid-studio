@@ -51,8 +51,10 @@ function bench(scratch, files, rounds) {
         const i = (j + round + 3) % tools.length
         const {exe, env} = tools[i]
         if (label === 'index') {
+          // A first index: neither the session nor the persistent store exists.
           fs.rmSync(env.BS_SESSION,{recursive:true,force:true})
           fs.mkdirSync(env.BS_SESSION,{mode:0o700})
+          fs.rmSync(path.join(env.BS_DATA,'index'),{recursive:true,force:true})
         }
         const {output, seconds} = run(exe, [op], {env, input, cwd:env.BS_APP})
         if (!reference) {

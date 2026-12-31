@@ -35,7 +35,7 @@ pub fn advance(s: &mut index_store.Index, b: &mut index_store.Budget) -> bool {
     if s.phase == 0 { index_store.begin(s); } else { index_store.recover(s); }
     if s.phase == 1 {
         if index_store.scan(s, b) {
-            if !index_store.save(s) { return false; }
+            if !index_store.flush(s) { return false; }
             if index_store.finish(s) { s.changed = 2; }
             s.phase = if s.changed != 0 || s.valid == 0 { 2 } else { 0 };
             if s.phase == 0 { s.total = s.seen; }
