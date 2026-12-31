@@ -373,14 +373,17 @@ function preview() {
   $('layout').hidden = !!compose || !layout
   if (!compose && !layout) return $('preview').replaceChildren(hint('Open a Compose source file or an Android XML layout.'))
   const values = Object.create(null)
-  for (const [path,saved] of resources) {
+  const entries = [...resources].sort((a,b)=>a[0].split('/').find(x=>/^(drawable|layout|values)/.test(x))?.length - b[0].split('/').find(x=>/^(drawable|layout|values)/.test(x))?.length)
+  for (const [path,saved] of entries) {
     const xml = tabs.get(path)?.text ?? saved
-    if (path.includes('/drawable/')) values['@drawable/'+basename(path).slice(0,-4)] = xml
-    if (path.includes('/layout/')) values['@layout/'+basename(path).slice(0,-4)] = xml
-    if (!path.includes('/values/')) continue
+    const kind = /\/(drawable|layout|values)[^/]*\//.exec(path)?.[1]
+    if (kind === 'drawable') values['@drawable/'+basename(path).slice(0,-4)] ??= xml
+    if (kind === 'layout') values['@layout/'+basename(path).slice(0,-4)] ??= xml
+    if (kind !== 'values') continue
     const doc = new DOMParser().parseFromString(xml,'application/xml')
     for (const child of doc.documentElement.children) {
       const key = '@'+child.tagName+'/'+child.getAttribute('name')
+      if (key in values) continue
       if (child.tagName === 'style') {
         values[key] = Object.fromEntries([...child.children].map(i=>[i.getAttribute('name'),i.textContent]))
         values[key].parent = child.getAttribute('parent')
@@ -397,7 +400,7 @@ async function refresh() {
   project = info
   drawList()
   reindex()
-  const paths = project.files.filter(p=>/res\/(values|drawable|layout)\/.*\.xml$/.test(p)).slice(0,100)
+  const paths = project.files.filter(p=>/res\/(values|drawable|layout)[^/]*\/.*\.xml$/.test(p)).slice(0,100)
   const options = layouts()
   layout = options.includes(layout)?layout:options[0]
   $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
