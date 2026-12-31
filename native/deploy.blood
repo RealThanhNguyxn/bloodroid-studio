@@ -1,0 +1,224 @@
+// Per-session deployment proof. Never treat an earlier adb success, package
+// version, PID, or a renderer-supplied filename as proof of installed bytes.
+pub struct Result {
+    pub rows: &str,
+    pub error: &str,
+}
+
+struct Phone {
+    adb: &str,
+    serial: &str,
+    cwd: &str,
+    package: &str,
+}
+
+struct Proof {
+    identity: &str,
+    sha: &str,
+    api: i64,
+}
+
+fn fail(reason: &str) -> Result { Result {rows:"",error:reason} }
+fn done(log: &str) -> Result { Result {rows:log,error:""} }
+fn unknown() -> Proof { Proof {identity:"",sha:"",api:0} }
+
+fn line(a: &str, b: &str) -> &str {
+    if a.is_empty() { return b; }
+    if b.is_empty() { return a; }
+    json.cat(a,"\n",b)
+}
+
+fn elapsed(label: &str, start: i64) -> &str {
+    json.cat(label," · ",str_concat(int_to_string((sys.now_ms() - start) as i32)," ms"))
+}
+
+fn command(t: &Phone) -> Vec<&str> {
+    let mut args: Vec<&str> = Vec.new();
+    args.push(t.adb); args.push("-s"); args.push(t.serial);
+    args
+}
+
+fn query(t: &Phone, fixed: &str, timeout: i32) -> sys.Output {
+    let mut args = command(t);
+    args.push("shell");
+    let words = device_text.split(fixed,false);
+    for i in 0..words.len() { args.push(words[i]); }
+    sys.run(&args,t.cwd,"",timeout,32768)
+}
+
+fn clean(r: &sys.Output) -> bool {
+    r.code == 0 && !r.timed_out && !r.truncated
+}
+
+fn output(r: &sys.Output) -> &str {
+    line(device_text.trim(r.out),device_text.trim(r.err))
+}
+
+fn hex(c: u8) -> bool {
+    (c >= 48 && c <= 57) || (c >= 97 && c <= 102)
+}
+
+fn boot_id(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 36 { return false; }
+    for i in 0..b.len() {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b[i] != 45 { return false; }
+        } else if !hex(b[i]) { return false; }
+    }
+    true
+}
+
+// adb shell rejoins argv. Only an absolute package-manager base path with
+// this restricted alphabet can be sent back to the remote checksum command.
+fn base_path(s: &str) -> bool {
+    if !s.starts_with("/data/app/") || !s.ends_with("/base.apk") ||
+       s.contains("..") || s.contains("//") || str_len(s) > 1024 { return false; }
+    let b = s.as_bytes();
+    for i in 0..b.len() {
+        let c = b[i];
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+           c == 47 || c == 46 || c == 45 || c == 95 || c == 61 || c == 126 || c == 43 { continue; }
+        return false;
+    }
+    true
+}
+
+fn inspect(t: &Phone) -> Proof {
+    let info = query(t,"cat /proc/sys/kernel/random/boot_id && am get-current-user && getprop ro.build.version.sdk",10000);
+    if !clean(&info) { return unknown(); }
+    let parts = device_text.split(info.out,true);
+    if parts.len() != 3 || !boot_id(parts[0]) ||
+       !device_text.number(parts[1],2147483647,true) || !device_text.number(parts[2],999,false) {
+        return unknown();
+    }
+    let locations = query(t,json.cat("pm path --user ",parts[1],str_concat(" ",t.package)),10000);
+    if !clean(&locations) { return unknown(); }
+    let entries = device_text.split(locations.out,true);
+    if entries.len() != 1 || !entries[0].starts_with("package:") { return unknown(); }
+    let path = sys.slice(entries[0],8,str_len(entries[0]) as usize);
+    if !base_path(path) { return unknown(); }
+    let check = query(t,str_concat("sha256sum ",path),20000);
+    if !clean(&check) { return unknown(); }
+    let fields = device_text.split(check.out,false);
+    if fields.len() != 2 || fields[1] != path || str_len(fields[0]) != 64 { return unknown(); }
+    let digest = fields[0].as_bytes();
+    for i in 0..digest.len() { if !hex(digest[i]) { return unknown(); } }
+    let identity = json.cat(parts[0],"/",json.cat(parts[1],"/",path));
+    let mut api: i64 = 0;
+    let digits = parts[2].as_bytes();
+    for i in 0..digits.len() { api = api*10 + digits[i] as i64 - 48; }
+    Proof { identity:identity, sha:fields[0], api:api }
+}
+
+fn confirm(r: &sys.Output, installing: bool) -> bool {
+    if !clean(r) { return false; }
+    let lines = device_text.split(output(r),true);
+    let mut found = false;
+    for i in 0..lines.len() {
+        let s = lines[i];
+        if s.starts_with("Failure") || s.starts_with("Error") || s.starts_with("adb: failed") { return false; }
+        if installing && s == "Success" { found = true; }
+        if !installing && s.starts_with("Status:") {
+            if device_text.trim(sys.slice(s,7,str_len(s) as usize)) != "ok" { return false; }
+            found = true;
+        }
+    }
+    found
+}
+
+fn install(t: &Phone, file: &str, fast: bool) -> sys.Output {
+    let mut args = command(t);
+    args.push("install"); args.push("-r");
+    if fast { args.push("--fastdeploy"); }
+    args.push(file);
+    let ms = if t.cwd.is_empty() { 120000 } else { 480000 };
+    sys.run(&args,t.cwd,"",ms,65536)
+}
+
+fn fast_supported(t: &Phone) -> bool {
+    let mut args: Vec<&str> = Vec.new();
+    args.push(t.adb); args.push("help");
+    let help = sys.run(&args,t.cwd,"",3000,65536);
+    clean(&help) && help.out.contains("--fastdeploy")
+}
+
+fn scope(t: &Phone, file: &str, component: &str) -> &str {
+    let project = json.cat(json.quote(sys.env("BS_PROJECT")),",",json.quote(file));
+    let phone = json.cat(json.quote(t.cwd),",",json.quote(t.serial));
+    json.cat("[",project,json.cat(",",phone,json.cat(",",json.quote(component),"]")))
+}
+
+pub fn run(adb: &str, serial: &str, cwd: &str, artifact: &str, component: &str, apply: bool) -> Result {
+    let file = json.get(artifact,"apk");
+    let sha = json.get(artifact,"sha256");
+    let package = json.get(artifact,"package");
+    let t = Phone {adb:adb,serial:serial,cwd:cwd,package:package};
+    let record = sys.join(sys.env("BS_SESSION"),"deploy.json");
+    let prior = sys.read(record,16384);
+    // Invalidate before any install or launch. An interrupted deployment
+    // cannot turn into a successful shortcut on the following request.
+    if sys.exists(record) && !sys.remove(record) { return fail("Cannot clear the previous deployment."); }
+    if str_len(sha) != 64 || artifact_digest.content(file) != sha {
+        return fail("APK changed or is missing its verified build digest. Build again.");
+    }
+    let key = scope(&t,file,component);
+    let mut previous = unknown();
+    if json.valid(prior) && json.field(prior,"scope") == key {
+        previous = inspect(&t);
+    }
+    let proven = !previous.sha.is_empty() && previous.identity == json.get(prior,"identity") &&
+        previous.sha == json.get(prior,"sha256");
+    let reuse = proven && previous.sha == sha;
+    let mut state = previous;
+    let mut log = "";
+    if reuse {
+        log = "Verified installed APK unchanged. Skipped installation.";
+    } else {
+        let fast = proven && previous.api >= 24 && fast_supported(&t);
+        if apply { log = "Apply requires installation and app relaunch."; }
+        if fast { log = line(log,"Requesting ADB fast deploy. Android may use a full install."); }
+        else { log = line(log,"Full install. No verified compatible fast deploy baseline."); }
+        if artifact_digest.content(file) != sha { return fail("APK changed before installation. Build again."); }
+        let install_start = sys.now_ms();
+        let mut installed = install(&t,file,fast);
+        if fast && !confirm(&installed,true) && !installed.timed_out && !installed.truncated {
+            log = line(line(log,output(&installed)),"Fast deploy failed. Retrying with a full install.");
+            if artifact_digest.content(file) != sha { return fail("APK changed before retry. Build again."); }
+            installed = install(&t,file,false);
+        }
+        log = line(log,output(&installed));
+        if installed.timed_out { return fail(line(log,"ADB install timed out.")); }
+        if !confirm(&installed,true) { return fail(line(log,"ADB did not confirm installation.")); }
+        log = line(log,elapsed("Install",install_start));
+        state = inspect(&t);
+        if !state.sha.is_empty() && state.sha != sha {
+            return fail(line(log,"Installed APK does not match the verified build. Launch cancelled."));
+        }
+        if state.sha.is_empty() { log = line(log,"Installed digest unavailable. Future runs will reinstall."); }
+    }
+    if artifact_digest.content(file) != sha { return fail("APK changed during deployment. Launch cancelled."); }
+    let mut running = false;
+    if reuse && apply {
+        let pid = query(&t,str_concat("pidof ",package),5000);
+        running = clean(&pid) && device_text.number(device_text.trim(pid.out),2147483647,false);
+    }
+    if running { log = line(log,"No changes to apply. Left the running app untouched."); }
+    else {
+        let ms = if cwd.is_empty() { 30000 } else { 90000 };
+        let cmd = if reuse { "am start -W --activity-single-top -n " } else { "am start -W -n " };
+        let launch_start = sys.now_ms();
+        let launch = query(&t,str_concat(cmd,component),ms);
+        log = line(log,output(&launch));
+        log = line(log,elapsed("Launch",launch_start));
+        if !confirm(&launch,false) { return fail(line(log,"Android did not confirm launch.")); }
+    }
+    if !state.sha.is_empty() {
+        let head = json.cat("{\"scope\":",key,",\"identity\":");
+        let tail = json.cat(",\"sha256\":",json.quote(sha),"}");
+        if !sys.atomic(record,json.cat(head,json.quote(state.identity),tail)) {
+            log = line(log,"Could not record deployment. Next run will reinstall.");
+        }
+    }
+    done(log)
+}

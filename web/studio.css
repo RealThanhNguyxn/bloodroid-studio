@@ -67,7 +67,8 @@ aside{display:flex;flex-direction:column;min-height:0}
 #preview{flex:1;display:grid;place-items:center;min-height:0;overflow:hidden;background:radial-gradient(#30333a 1px,transparent 1px) 0 0/16px 16px;margin-top:8px}
 #preview .br-preview{min-height:0}
 #tools{height:38px;gap:3px;padding:0 10px;border-top:1px solid var(--border);color:#c3c9d4;background:#202329}
-#tools button{font-size:12px;font-weight:500;padding:5px 10px}
+#tools{overflow-x:auto;scrollbar-width:thin}
+#tools button{flex:none;font-size:12px;font-weight:500;padding:5px 10px}
 #tools i svg{width:15px;height:15px}
 #count{padding:0 6px;border-radius:6px;background:#373b46}
 #output{height:clamp(138px,24vh,370px);padding:8px 14px;border-top:1px solid var(--border);user-select:text}

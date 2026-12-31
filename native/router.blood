@@ -3,6 +3,7 @@
 mod sys;
 mod json;
 mod files;
+mod device_text;
 
 bridge "C" Entropy {
     fn arc4random_buf(data: *mut u8, count: i64);
@@ -119,6 +120,7 @@ fn switch_project(path: &str, create: bool, req: &str) -> &str {
         call("device", "close", "{}");
     }
     sys.remove(state("artifact.json"));
+    sys.remove(state("deploy.json"));
     if !remember(canonical, token) { return json.error("Cannot save project session"); }
     info
 }
@@ -161,8 +163,10 @@ fn ready(req: &str) -> bool {
 
 fn execute(req: &str) -> &str {
     let action = json.get(req, "action");
-    let build = str_eq(action, "build") || str_eq(action, "run") || str_eq(action, "debug");
-    let emulator = str_eq(action, "emulator");
+    let build = str_eq(action, "build") || str_eq(action, "run") ||
+        str_eq(action, "debug") || str_eq(action, "apply");
+    let emulator = str_eq(action, "emulator") || str_eq(action, "emulator-connect") ||
+        str_eq(action, "emulator-stop");
     if !build && !emulator && !str_eq(action, "logcat") && !str_eq(action, "stop") {
         return json.error("Unknown action");
     }
@@ -253,6 +257,30 @@ fn scoped(op: &str, req: &str) -> &str {
         if str_eq(op, "screen") && !ready(req) { return json.error("Virtual device is not ready"); }
         return call("device", op, req);
     }
+    if str_eq(op, "mirror") {
+        let serial = json.get(req, "serial");
+        if str_len(req) > 1024 || !json.field(req, "serial").starts_with("\"") || (!str_eq(serial, "@studio") && !device_text.serial(serial)) {
+            return json.error("Select a device by serial first.");
+        }
+        let env = configure();
+        if failed(env) { return env; }
+        if !ready(req) { return json.error("Virtual device is not ready"); }
+        sys.replace_worker(sys.join(sys.env("BS_BIN"), "device"), "mirror", serial);
+        return json.error("Could not launch the device worker");
+    }
+    if str_eq(op, "wireless") {
+        if !json.boolval(req, "trust") { return json.error("Explicit confirmation required"); }
+        if str_len(req) > 512 { return json.error("Invalid wireless request"); }
+        let env = configure();
+        if failed(env) { return env; }
+        return call("device", op, req);
+    }
+    if str_eq(op, "profileSample") {
+        let env = configure();
+        if failed(env) { return env; }
+        if !ready(req) { return json.error("Virtual device is not ready"); }
+        return call("profiler", op, req);
+    }
     json.error("Unknown operation")
 }
 
@@ -293,6 +321,12 @@ fn route(op: &str, req: &str) -> &str {
 fn main() -> i32 {
     let op = if args_count() >= 2 { args_get(1) } else { "" };
     let result = route(op, json.read());
+    // A successful mirror has already replaced this process. Its stdout is
+    // exclusively a framed binary stream, including during startup failures.
+    if str_eq(op, "mirror") {
+        sys.write_fd(2, json.get(result, "error"));
+        return 1;
+    }
     if !sys.write_fd(1, result) { return 1; }
     0
 }

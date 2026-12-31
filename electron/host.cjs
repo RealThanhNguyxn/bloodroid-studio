@@ -2,6 +2,7 @@ const { spawn } = require('node:child_process')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
+const { createMirror } = require('./mirror.cjs')
 
 function projectPath(args, defaultApp = false) {
   // In development Electron switches can precede the app entry point.
@@ -23,7 +24,7 @@ function hostPath(inherited, platform = process.platform) {
 const operations = new Set([
   'info', 'open', 'create', 'refresh', 'read', 'save', 'analyze', 'index', 'search',
   'tools', 'install', 'license', 'progress', 'cancel', 'virtual', 'execute', 'screen',
-  'devices', 'debug'
+  'devices', 'debug', 'wireless', 'profileSample'
 ])
 const MiB = 1024 * 1024
 
@@ -48,6 +49,8 @@ function startHost(root, project) {
   delete env.BS_PROJECT
   delete env.BS_KEY
 
+  const mirror = createMirror(router, root, env)
+  let switches = 0
   const queue = []
   const active = new Set()
   let stopping, queuedBytes = 0
@@ -119,24 +122,34 @@ function startHost(root, project) {
     if (bytes > 8 * MiB || queue.length >= 256 || queuedBytes + bytes > 32 * MiB) {
       throw new Error('Studio request limit exceeded')
     }
+    const switching = op === 'open' || op === 'create'
+    if (switching) {
+      switches++
+      mirror.stop()
+    }
     return new Promise((resolve, reject) => {
       queuedBytes += bytes
       queue.push({ op, body, bytes, resolve, reject })
       pump()
-    })
+    }).finally(() => { if (switching) switches-- })
   }
 
   async function shutdown() {
     for (const job of queue.splice(0)) job.reject(new Error('Studio is closing'))
     for (const job of active) job.cancel('Studio is closing')
-    await Promise.all(Array.from(active, job => job.done))
+    await Promise.all([mirror.stop(), ...Array.from(active, job => job.done)])
     try {
       await invoke('shutdown', '{}', 20_000)
     } finally {
       await fs.promises.rm(env.BS_SESSION, { recursive: true, force: true })
     }
   }
-  return { request, stop: () => stopping ??= shutdown() }
+  function mirrorStart(args) {
+    if (stopping || switches) throw new Error('Studio project unavailable')
+    return mirror.start(args)
+  }
+  return { request, mirrorStart, mirrorRead: mirror.read, mirrorStop: mirror.stop,
+    stop: () => stopping ??= shutdown() }
 }
 
 module.exports = { hostPath, projectPath, startHost }

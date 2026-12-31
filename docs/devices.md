@@ -2,7 +2,9 @@
 
 The Ubuntu package supplies ADB and QEMU. Use **Devices → Start virtual device** for a local Android 9 session. Review the [image download](../guest/IMAGE.md) and start the device after installation. When the [Blood runner](../guest/RUN.md) reports ready, choose **Android 9 · Studio**. The host uses a private ADB socket for this target and preserves the system ADB server for other devices.
 
-Choose **View screen** from Devices or Build for the selected target. Studio refreshes the screenshot about once per second plus capture time. Click the image to tap. Back, Home and Wake send Android key events. Close the panel to end capture. No screenshots are written to disk by this feature. Use **Stop virtual device** to discard guest changes. Use disposable data on a trusted computer because other local processes can reach the loopback device port.
+Choose **View screen** from Devices or Build for the selected target. Studio displays [live H.264 video](mirror-ui.md) when supported and falls back to periodic screenshots. Click the image to tap or drag to swipe. Back, Home and Wake send Android key events. Close the panel to end capture. No screenshots are written to disk by this feature. Use **Stop virtual device** to discard guest changes. Use disposable data on a trusted computer because other local processes can reach the loopback device port.
+
+See [Test an app on Android](device-workflow.md) for wireless pairing, personal AVDs, Apply and the app profiler.
 
 ## Connect a phone over USB
 
@@ -41,10 +43,10 @@ To use an existing virtual device, choose its name in Devices. Studio verifies t
 
 ## Running and debugging
 
-- **Run** installs the last successful build with `adb install -r`. This can replace an existing installation. Studio checks for installation success and starts the launcher with `am start -W`. If launch fails, the APK stays installed.
+- **Run** builds the app, [checks the installed APK](deploy.md), installs when needed and starts the launcher with `am start -W`. If launch fails, the APK stays installed.
 - **Stop** force-stops the selected package for the current Android user.
 - **Logcat** displays up to 300 recent entries for the running app's main process. The worker requires exactly one matching PID and leaves device logs intact.
-- **Debug** installs and launches a debuggable build, checks its PID in `adb jdwp`, then attaches the JDK debugger. Watch the Debug console for connection status and any JDK errors. Choose **Breakpoint here** in a Java source file, then trigger that code in the app. Use **threads**, **where**, **locals**, **step**, **next**, and **cont** to inspect and continue execution. Choose **exit** to detach.
+- **Debug** deploys and launches a debuggable build, checks its PID in `adb jdwp`, then attaches the JDK debugger. Watch the Debug console for connection status and any JDK errors. Choose **Breakpoint here** in a Java source file, then trigger that code in the app. Use **threads**, **where**, **locals**, **step**, **next**, and **cont** to inspect and continue execution. Choose **exit** to detach.
 
 The debugger reuses an existing matching TCP forward when possible. Otherwise it requests an unused port with `forward --no-rebind tcp:0 jdwp:PID`. A Blood monitor owns JDB and its input pipe. When the debugger exits, the monitor checks that the original serial, port and JDWP target still match before removing a forward it created. Existing forwards stay in place. The console returns the latest 64 KiB of output.
 
@@ -52,13 +54,14 @@ Device discovery normally allows five seconds per SDK command. Installation allo
 
 ## Native worker
 
-The router calls `build/device OP` with a single JSON object on stdin. The worker returns a single JSON object on stdout. The router supplies a private `BS_SESSION`, absolute binary and data directories (`BS_BIN` and `BS_DATA`), and tool locations from the native tools worker. SDK executables run directly with individual arguments.
+For live video the router hands off to `build/device mirror SERIAL`, which emits framed binary H.264. The app profiler uses a separate `build/profiler profileSample` worker. For other requests the router calls `build/device OP` with a single JSON object on stdin. The worker returns a single JSON object on stdout. The router supplies a private `BS_SESSION`, absolute binary and data directories (`BS_BIN` and `BS_DATA`), and tool locations from the native tools worker. SDK executables run directly with individual arguments.
 
 | Operation | Request and response |
 |---|---|
 | `devices` | Returns `devices` with serial, state and model, plus `avds`, `adbPath`, optional `adbError`, and `errors`. The router adds guest state. |
-| `execute` | Takes `action` and `serial` for run, stop, logcat and debug. The worker reads APK metadata from the router's `artifact.json`. Emulator startup takes `action` equal to `emulator` and an `avd` name. Results include `ok` and `log`. |
-| `screen` | Takes a serial and `capture`, `tap` with integer x and y, `back`, `home` or `wakeup` as the action. Capture returns a base64 PNG in `image`. |
+| `execute` | Takes `action` and `serial` for run, apply, stop, logcat and debug. The worker reads APK metadata from the router's `artifact.json`. Emulator startup takes `action` equal to `emulator` and an `avd` name. Results include `ok` and `log`. |
+| `screen` | Takes a serial and `capture`, `tap` with integer x and y, `swipe` with endpoints and duration, `key` with an allowed `keyCode`, `back`, `home` or `wakeup` as the action. Capture returns a base64 PNG in `image`. |
+| `wireless` | Requires explicit trust and one private IPv4 endpoint. Pairing also takes a six-digit code. |
 | `debug` | Takes a `command` string. Use the empty string to poll for `active` and `log`. Only the debugger controls above, suspend, resume and `stop at CLASS:LINE` are allowed. |
 | `close` | Ends the workspace debugger during project changes and shutdown. |
 
