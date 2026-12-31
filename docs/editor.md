@@ -72,6 +72,14 @@ Electron sends workspace requests to the Blood router. The router pins a project
 
 Run `node tests/editor-desktop.cjs` from the repository root on a Linux desktop with Electron, Playwright Core, Git, a JDK and the native build. Set `PLAYWRIGHT_CORE` to an external module path if needed. Set `BS_SCREENSHOTS` to an existing directory to capture the six views. The walkthrough uses a disposable project and approves only the native terminal prompt for that directory.
 
+| XML includes and resources | Static Compose preview |
+| --- | --- |
+| ![XML preview](images/editor/xml.png) | ![Compose preview](images/editor/compose.png) |
+| **Review rename before applying** | **Java compiler diagnostics** |
+| ![Rename review](images/editor/rename.png) | ![Compiler diagnostic](images/editor/compiler.png) |
+| **Review local changes** | **Confirmed Bash session** |
+| ![Git diff](images/editor/git.png) | ![Terminal](images/editor/terminal.png) |
+
 After the native build, run `node --test tests/workspace.test.cjs tests/native-router.test.cjs` to exercise the workers and project switching. Set `BS_APP` to the integrated application directory to test another build.
 
 Run `node --test tests/editor.test.cjs tests/workspace-ui.test.cjs` with Playwright Core and Chromium installed. Set `PLAYWRIGHT_CORE` to the module path if it is outside the Node search path. These tests use local browser routes and simulated IPC replies. To run only the editor benchmark, use `node --test --test-name-pattern="large document latency" tests/editor.test.cjs`. It loads synthetic text directly into the editor, bypassing the workspace file limit.
