@@ -1,0 +1,60 @@
+# Test an app on Android
+
+Open a project and choose **Devices**. Select one online device in the toolbar.
+Studio keeps the selected serial for each request and asks you to choose again
+if it disappears. Each device has its own Android app data.
+
+## Connect a phone
+
+- **USB** — Enable USB debugging in Developer options, unlock the phone and
+  use a data cable. Verify the computer fingerprint before allowing debugging.
+  Choose **Refresh devices**. If the device is offline, reconnect it. On Linux,
+  check USB permissions if Studio reports “no permissions”.
+- **Wireless** — On Android 11 or later, connect both devices to a trusted
+  Wi-Fi network. Choose **Wireless debugging** in Studio. On the phone, open
+  **Developer options → Wireless debugging → Pair using pairing code**.
+  Enter the private IPv4 address, pairing port and six-digit code. Confirm
+  the trust prompt and choose **Pair**. Studio passes the code to ADB on stdin.
+  If the device does not appear, choose **Connect** and enter the address and
+  connection port from the main Wireless debugging screen. This port differs
+  from the pairing port. **Disconnect** ends one connection. Choose **Forget**
+  on Android to revoke pairing.
+- **Emulators** — Use an [existing SDK AVD](avd.md) or the disposable Linux
+  Studio guest. Stopping the Studio guest discards its changes.
+
+## Run and inspect
+
+Choose **Run** after checking the selected target. Trust a project only if
+you know what its build scripts do. [Apply changes](deploy.md) can leave an
+unchanged app running. A changed APK can require installation and a restart.
+
+Use **Devices → View screen** to [control the display](mirror-ui.md).
+Choose **Debug** to attach JDB to a debuggable Java app. The Debug panel
+queues commands in order and polls less often when hidden.
+
+Open **Profiler** after running the app or enter a running app's package
+and press Enter. **Pause** stops sampling. Closing or hiding the panel stops
+new requests. The two-minute charts show only counters available to ADB.
+
+- CPU measures process tick deltas. One fully used core reads 100%.
+- RAM sums process RSS, so shared pages may count more than once.
+- Network rates use Android UID counters when readable. Other apps sharing
+  the UID can contribute traffic. Missing values mean unavailable counters
+  or a new baseline. The first sample cannot establish a rate.
+
+## Desktop checks
+
+After the native build, run `npm run test:mirror` on a Linux desktop with
+Electron installed. It uses an offline 720 × 1280 fixture, checks the live
+and snapshot paths, and reports matched frame times including readback.
+These measurements do not estimate physical USB latency.
+
+For the optional Android 9 check, start a disposable Studio guest first.
+Set `XDG_DATA_HOME` to the directory containing `bloodroid-studio`, use
+the same ADB installation and SDK as Studio, then run
+`BS_TEST_GUEST_APPLY=1 npm run test:mirror`. The test creates a temporary
+Java project, installs `org.example.studiocheck` on the guest, checks the
+PID after unchanged Apply, edits a resource and checks the installed hash
+and PID again. It also opens the profiler and device screen. Use a fresh
+guest because the test replaces this package. Set `BS_SCREENSHOTS` to an
+existing directory to save captures locally.

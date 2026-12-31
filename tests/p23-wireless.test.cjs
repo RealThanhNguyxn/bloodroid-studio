@@ -158,3 +158,112 @@ test('real ADB client pairs, connects and disconnects with an isolated server',
     assert.deepEqual(await invoke(exe,env,pair),{ok:false,reason:'pair'})
     assert.ok(valid && !replies.length)
   })
+
+browserSuite('Wireless debugging', check=>{
+  async function dialog(page) {
+    await page.route('**/wireless.js',route=>route.fulfill({contentType:'text/javascript',
+      path:path.join(app,'web/wireless.js')}))
+    for (const sheet of ['studio.css','wireless.css']) await page.addStyleTag({path:path.join(app,'web',sheet)})
+    await page.evaluate(async ()=>{
+      const {createWireless} = await import('/wireless.js')
+      window.calls = []
+      window.refreshes = 0
+      window.wireless = createWireless({
+        api(op,fields) {
+          const {code,...rest} = fields
+          calls.push([op,rest,code === '012345'])
+          return new Promise((resolve,reject)=>{window.finish = resolve; window.fail = reject})
+        },
+        refreshDevices() { window.refreshes++ }
+      })
+      wireless.open('@studio')
+    })
+    return {
+      addressInput:page.getByLabel(/IP address and port/), code:page.locator('input[type=password]'),
+      trust:page.getByRole('checkbox'), status:page.getByRole('status'),
+      button:name=>page.getByRole('button',{name,exact:true})
+    }
+  }
+
+  check('requires fresh trust, separates ports and refreshes inventory for each success',async page=>{
+    const {addressInput,code,trust,status,button} = await dialog(page)
+    assert.equal(await code.getAttribute('autocomplete'),'off')
+    await addressInput.fill('10.1.2.3:65536')
+    await button('Pair device').click()
+    assert.match(await status.textContent(),/private IPv4/)
+    await addressInput.fill(address)
+    await code.fill('12345')
+    await button('Pair device').click()
+    assert.match(await status.textContent(),/six digits/)
+    await trust.check()
+    await code.fill(pair.code)
+    assert.equal(await trust.isChecked(),false)
+    await button('Pair device').click()
+    assert.match(await status.textContent(),/Confirm/)
+    assert.equal(await page.evaluate(()=>calls.length),0)
+    await trust.check()
+    await button('Pair device').click()
+    assert.equal(await code.inputValue(),'')
+    assert.equal(await button('Pair device').isDisabled(),true)
+    await page.evaluate(()=>{ document.querySelector('form').requestSubmit(); finish({ok:true}) })
+    assert.equal(await trust.isChecked(),false)
+    assert.equal(await addressInput.inputValue(),'')
+    assert.match(await status.textContent(),/Paired/)
+    await addressInput.fill(address)
+    await trust.check()
+    await button('Connect device').click()
+    assert.match(await status.textContent(),/connection port/)
+    const endpoint = '192.168.1.23:39182'
+    await addressInput.fill(endpoint)
+    await trust.check()
+    await button('Connect device').click()
+    await page.evaluate(()=>finish({ok:true}))
+    await button('Disconnect').click()
+    assert.equal(await addressInput.inputValue(),endpoint)
+    await trust.check()
+    await button('Disconnect device').click()
+    await page.evaluate(()=>finish({ok:true}))
+    assert.match(await status.textContent(),/Disconnected/)
+    assert.equal(await page.evaluate(()=>refreshes),3)
+    assert.deepEqual(await page.evaluate(()=>calls),[
+      ['wireless',{...connect,action:'pair'},true],
+      ['wireless',{...connect,endpoint},false],
+      ['wireless',{...disconnect,endpoint},false]
+    ])
+  })
+
+  check('clears secrets on mode changes and close, ignores stale replies and hides unsafe errors',async page=>{
+    await page.setViewportSize({width:320,height:580})
+    const {addressInput,code,trust,status,button} = await dialog(page)
+    assert.equal(await page.locator('dialog').evaluate(el=>el.scrollWidth<=el.clientWidth),true)
+    await code.fill(pair.code)
+    await button('Connect').click()
+    assert.equal(await code.inputValue(),'')
+    await button('Pair').click()
+    for (const outcome of ['pair','throw','late']) {
+      await addressInput.fill(address)
+      await code.fill(pair.code)
+      await trust.check()
+      await button('Pair device').click()
+      if (outcome === 'pair') {
+        await page.evaluate(()=>finish({ok:false,reason:'pair'}))
+        assert.match(await status.textContent(),/fresh pairing/)
+      } else if (outcome === 'throw') {
+        await page.evaluate(()=>fail(new Error('012345')))
+        assert.match(await status.textContent(),/Request failed/)
+      } else {
+        await page.keyboard.press('Escape')
+        assert.equal(await page.locator('dialog').count(),0)
+        await page.evaluate(serial=>{wireless.open(serial); finish({ok:true})},address)
+        assert.equal(await addressInput.inputValue(),address)
+        assert.equal(await status.textContent(),'')
+      }
+      assert.equal(await code.inputValue(),'')
+      assert.equal(await trust.isChecked(),false)
+    }
+    assert.equal(await page.evaluate(()=>refreshes),0)
+    assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0)
+    await page.evaluate(()=>wireless.close())
+    assert.equal(await page.locator('dialog').count(),0)
+  })
+})

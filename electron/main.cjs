@@ -106,7 +106,7 @@ function restrictWindow(win) {
   })
   ipcMain.handle('bloodroid:mirror-read', (event, id) => {
     if (!trusted(event)) throw new Error('Untrusted Studio window')
-    return host.mirrorRead(id)
+    return host.mirrorRead(id).catch(error => ({ error: error.message }))
   })
   ipcMain.handle('bloodroid:mirror-stop', (event, id) => {
     if (trusted(event) && Number.isSafeInteger(id)) return host.mirrorStop(id)

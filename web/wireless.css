@@ -11,7 +11,7 @@ dialog.wireless{width:min(456px,94vw);padding:22px 24px;background:var(--surface
 .wireless .wireless-trust{display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:400}
 .wireless .wireless-trust input{accent-color:var(--green);flex:none;margin:0;width:16px;height:16px}
 .wireless .wireless-status{color:var(--muted);user-select:text}
-.wireless .wireless-status:empty{display:none}
+.wireless .wireless-status:empty{position:absolute;width:1px;height:1px;overflow:hidden}
 .wireless .wireless-status[data-kind=error]{color:var(--red)}
 .wireless .wireless-status[data-kind=success]{color:var(--green)}
 .wireless .wireless-controls{border-top:1px solid var(--border);padding-top:15px;display:flex;justify-content:end;gap:10px}
