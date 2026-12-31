@@ -1,0 +1,4 @@
+// Placeholder until the compiled path lands.
+pub fn evaluate(c: &mut debug_core.Ctx, thread: i64, index: i32, source: &str) -> &str {
+    "{\"failed\":\"Compiled evaluation is not available\"}"
+}
