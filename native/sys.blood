@@ -437,12 +437,25 @@ fn capture(pid: i32, outfd: i32, errfd: i32, timeout: i32, limit: i32, last: boo
 
 fn execute(args: &Vec<&str>, dir: &str, input: &str, timeout_ms: i32, limit: i32, detached: bool, last: bool) -> Output {
     if timeout_ms <= 0 || limit <= 0 { return failure("Invalid process limits"); }
-    // A private, anonymous stdin avoids pipe deadlocks on large JSON messages.
+    // A complete small request fits in POSIX's minimum pipe capacity. Keep
+    // short-lived secrets (wireless request and pairing code) off disk on both
+    // hops. Never fall back to tmpfile if creating or filling the pipe fails.
     let mut tmp = nil();
     let mut fd: i32 = -1;
     if str_len(input) == 0 {
         fd = System.open(c("/dev/null"),0,0);
+    } else if str_len(input) <= 512 {
+        let mut fds = [-1i32; 2];
+        if System.pipe(&mut fds as *mut i32) != 0 { return failure("Cannot create process pipe"); }
+        let written = write_fd(fds[1],input);
+        System.close(fds[1]);
+        fd = fds[0];
+        if !written {
+            System.close(fd);
+            return failure("Cannot fill process pipe");
+        }
     } else {
+        // Larger JSON messages can deadlock if written before the child starts.
         tmp = System.tmpfile();
         if @unsafe { tmp as usize } == 0 { return failure("Cannot create process input"); }
         fd = System.fileno(tmp);

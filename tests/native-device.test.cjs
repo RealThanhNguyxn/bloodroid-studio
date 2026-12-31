@@ -23,7 +23,8 @@ function fixture(t) {
   }
   const apk = join('Test ü.apk')
   fs.writeFileSync(apk, '')
-  fs.writeFileSync(join('artifact.json'), JSON.stringify({ok:true, apk, package:'org.example', activity:'.MainActivity'}))
+  const sha256 = require('node:crypto').createHash('sha256').update(fs.readFileSync(apk)).digest('hex')
+  fs.writeFileSync(join('artifact.json'), JSON.stringify({ok:true, apk, sha256, package:'org.example', activity:'.MainActivity'}))
   const executable = (name, code) => fs.writeFileSync(join(name), '#!'+process.execPath+'\n'+code, {mode:0o700})
   executable('emulator', "if (process.argv[2]==='-list-avds') console.log('Phone_API_35\\n-invalid\\nINFO | skip this'); else process.exit(2)")
   executable('adb', `
@@ -141,7 +142,7 @@ test('deploy trusts only the build artifact, stops the selected package and chec
   const {call,env,actions,apk,join}=fixture(t)
   const run=()=>call('execute',{action:'run',serial:'phone',apk:'/evil.apk',package:'other.pkg'})
   assert.equal(run().ok,true)
-  assert.deepEqual(actions(),[
+  assert.deepEqual(actions().filter(a=>a[3]!=='cat'),[
     ['-s','phone','install','-r',apk],
     ['-s','phone','shell','am','start','-W','-n','org.example/.MainActivity']
   ])

@@ -1,6 +1,8 @@
 import {createSetup} from './setup.js'
 import {createEditor} from './editor.js'
 import {renderPreview} from './preview.js'
+import {createProfiler} from './profiler.js'
+import {createWireless} from './wireless.js'
 import {openMirror} from './mirror.js'
 import {icon} from './icons.js'
 
@@ -13,7 +15,7 @@ const tabs = new Map(), folded = new Set(), resources = new Map()
 let project, current, layout, panel = 'Project', tool, trusted, running
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
-let logs = {}, debugTimer
+let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve()
 
 function node(tag, text = '', cls = '') {
   const el = document.createElement(tag)
@@ -65,6 +67,8 @@ const editor = createEditor($('editor'), {
   },
   onSave() { saveAll([current]) }
 })
+const profiler = createProfiler({api,node,button,warn,getSerial:()=>$('device').value})
+const wireless = createWireless({api,refreshDevices})
 function dirty(file) { return file.text !== file.saved }
 function modified() { return [...tabs.values()].filter(dirty) }
 function scheduleAnalysis(file) {
@@ -399,10 +403,12 @@ $('save').onclick = () => saveAll([current])
 $('saveAll').onclick = () => saveAll()
 $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
 async function loadProject(info) {
+  wireless.close()
+  profiler.reset()
   ++generation
   ++scan
   clearTimeout(analysisTimer)
-  clearInterval(debugTimer)
+  stopDebugPolling()
   endScreen()
   project = info
   $('home').hidden = !!info.root
@@ -450,7 +456,7 @@ $('closeScreen').onclick = () => { endScreen(); showPreview(!!layout) }
 $('device').onchange = () => {
   delete $('device').dataset.unselected
   endScreen()
-  if (tool==='Devices' || tool==='Build') showTool(tool)
+  if (['Devices','Build','Profiler'].includes(tool)) showTool(tool)
 }
 
 async function virtual(action) {
@@ -502,9 +508,11 @@ async function refreshDevices() {
     selector.dataset.unselected = 'true'
   }
   if (screenSession && screenSession.serial!==$('device').value) endScreen()
+  if (tool==='Profiler' && selected!==selector.value) showTool(tool)
   if (tool === 'Devices') showTool(tool)
 }
 function showTool(name) {
+  if (tool === 'Profiler') profiler.reset()
   tool = name
   const output = $('output')
   output.hidden = !tool
@@ -512,11 +520,13 @@ function showTool(name) {
   $('collapse').replaceChildren(icon(tool?'down':'up'))
   for (const b of all('[data-tool]')) b.classList.toggle('active',b.dataset.tool === tool)
   if (!tool) return
+  if (tool === 'Profiler') return profiler.mount(output)
   if (tool === 'Problems') return problems()
   const actions = node('div','','actions')
   output.append(actions)
   if (tool === 'Devices') {
     actions.append(button('Refresh devices',refreshDevices,inventory.adbError?'secondary':'primary'))
+    actions.append(button('Wireless debugging',()=>wireless.open($('device').value),'secondary'))
     const vm = inventory.virtual, state = vm?.state
     if (mac) {
       actions.append(button('Studio setup',()=>setup.open(),'secondary'))
@@ -528,7 +538,21 @@ function showTool(name) {
       if (vm?.ok===false) output.append(node('pre',vm.log,'red'))
     }
     if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
-    for (const name of inventory.avds) actions.append(button('Start '+name,()=>execute('emulator',name)))
+    const runningAvds = inventory.devices.filter(d=>d.avd && d.state==='device')
+    for (const name of inventory.avds) {
+      if (!runningAvds.some(d=>d.avd===name)) actions.append(button('Start '+name,()=>execute('emulator',name)))
+    }
+    for (const {avd,serial} of runningAvds) {
+      const label = avd+' · '+serial
+      const row = node('div','','actions')
+      row.append(node('span',label),button('Connect',()=>execute('emulator-connect',avd,serial)),
+        button('Stop emulator',()=>ask('Stop '+avd+'?', 'Stop emulator', [],
+          ()=>execute('emulator-stop',avd,serial),
+          'This closes '+label+' and all apps running on it. Unsaved changes may be lost.'),'secondary'))
+      output.append(row)
+    }
+    if (inventory.avdHint) output.append(hint(inventory.avdHint))
+    if (inventory.emulatorPath) output.append(node('div','Emulator · '+inventory.emulatorPath,'adb-path'))
     if (inventory.adbError) {
       actions.append(button(inventory.adbPath?'Repair Platform Tools':'Install Platform Tools',()=>setup.open('adb'),'primary'))
       output.append(hint(inventory.adbError))
@@ -564,23 +588,38 @@ function showTool(name) {
   }
   if (tool === 'Build') {
     actions.append(button('Build APK',()=>execute('build')))
+    if ($('device').value) actions.append(button('Apply changes',()=>execute('apply'),'secondary'))
     if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
   }
   output.append(node('pre',logs[tool] || '','log'))
 }
-async function debug(command) {
-  const result = await api('debug',{command})
-  logs.Debug = result.log
-  if (!result.active) clearInterval(debugTimer)
-  if (tool === 'Debug') {
-    $('output').querySelector('pre').textContent = logs.Debug
-    $('output').scrollTop = $('output').scrollHeight
-  }
+function stopDebugPolling() {
+  clearTimeout(debugTimer)
+  debugEpoch++
 }
-async function execute(action,avd) {
+function debug(command,delay=70) {
+  stopDebugPolling()
+  const epoch = debugEpoch, projectGeneration = generation
+  const next = debugQueue.then(async () => {
+    if (generation !== projectGeneration || (epoch !== debugEpoch && !command)) return
+    const result = await api('debug',{command})
+    if (epoch !== debugEpoch) return
+    logs.Debug = result.log
+    if (tool === 'Debug') {
+      $('output').querySelector('pre').textContent = logs.Debug
+      $('output').scrollTop = $('output').scrollHeight
+    }
+    if (result.active) {
+      const visible = tool === 'Debug' && !document.hidden
+      debugTimer = setTimeout(()=>debug('',Math.min(250,delay*2)),visible ? delay : 1500)
+    }
+  })
+  debugQueue = next.catch(warn)
+}
+async function execute(action,avd,emulatorSerial) {
   if (running) return
-  const build = ['run','debug','build'].includes(action)
-  const serial = $('device').value
+  const build = ['run','debug','build','apply'].includes(action)
+  const serial = emulatorSerial || $('device').value
   if (!serial && !['build','emulator'].includes(action)) {
     showTool('Devices')
     refreshDevices()
@@ -599,8 +638,9 @@ async function execute(action,avd) {
     trusted = true
     execute(action,avd)
   }, 'Building may access the network and execute scripts in '+project.root+'. Only continue if you trust this project. This choice lasts until you switch projects or close Studio.')
-  const destination = ({logcat:'Logcat',debug:'Debug',emulator:'Devices'})[action] || 'Build'
-  if (['run','stop','debug'].includes(action)) clearInterval(debugTimer)
+  const emulator = ['emulator','emulator-connect','emulator-stop'].includes(action)
+  const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug'})[action] || 'Build'
+  if (['run','stop','debug','apply'].includes(action)) stopDebugPolling()
   document.body.classList.add('busy')
   running = true
   for (const b of all('[data-action]')) b.disabled = true
@@ -609,11 +649,19 @@ async function execute(action,avd) {
     status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
     showTool(destination)
-    const result = await api('execute',{action,serial,trust:trusted,avd})
+    const result = await api('execute',{action,serial,trust:trusted,avd,confirm:action==='emulator-stop'})
     status(result.ok ? action+' completed' : action+' failed')
     logs[destination] = result.log
+    if (emulator && result.ok) {
+      if (action==='emulator-stop' && screenSession?.serial===serial) endScreen()
+      await refreshDevices()
+      if (action==='emulator-connect' && inventory.devices.some(d=>d.serial===serial && d.avd===avd && d.state==='device')) {
+        $('device').value = serial
+        $('device').dispatchEvent(new Event('change'))
+      }
+    }
     if (!result.ok && result.log.includes('Kotlin tools missing or damaged')) setup.open('kotlin')
-    if (action === 'debug' && result.ok) debugTimer = setInterval(()=>debug(''),800)
+    if (action === 'debug' && result.ok) debug('')
   } catch (error) {
     status(action+' failed')
     logs[destination] = error.message
@@ -633,7 +681,7 @@ for (const b of all('[data-tool]')) b.onclick = () => {
 $('collapse').onclick = () => showTool(tool?null:'Problems')
 $('showDevices').onclick = () => { showTool('Devices'); refreshDevices() }
 document.addEventListener('keydown',e=>{
-  if (e.defaultPrevented || $('dialog').open || $('setup').open || !project?.root) return
+  if (e.defaultPrevented || document.querySelector('dialog[open]') || !project?.root) return
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
   if (mod && key === 's') saveAll(e.shiftKey?modified():[current])
   else if (mod && key === 'f' && e.shiftKey) showSide('Search')

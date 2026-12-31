@@ -1,0 +1,108 @@
+// One explicitly approved phone endpoint per request. No discovery, shell,
+// legacy tcpip mode, implicit default port or disconnect-all.
+fn endpoint(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() < 9 || bytes.len() > 21 { return false; }
+    let mut start: usize = 0;
+    let mut part = 0;
+    let mut first = "";
+    for i in 0..bytes.len() {
+        let c = bytes[i];
+        if c == 46 || c == 58 {
+            if part > 3 || (part == 3) != (c == 58) { return false; }
+            let n = sys.slice(s,start,i);
+            if !device_text.number(n,255,true) { return false; }
+            if part == 0 { first = n; }
+            if part == 1 && first != "10" && !(first == "192" && n == "168") &&
+                !(first == "172" && device_text.number(n,31,false) && !device_text.number(n,15,false)) {
+                return false;
+            }
+            start = i + 1;
+            part += 1;
+        }
+    }
+    let port = sys.slice(s,start,bytes.len());
+    part == 4 && device_text.number(port,65535,false)
+}
+
+fn pairing_code(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 6 { return false; }
+    for i in 0..6 {
+        if b[i] < 48 || b[i] > 57 { return false; }
+    }
+    true
+}
+
+// Some versions report failure on stdout and exit zero. Accept only a
+// positive acknowledgement for this exact endpoint, never arbitrary output.
+fn acknowledged(action: &str, address: &str, stdout: &str) -> bool {
+    let line = device_text.trim(stdout);
+    if action == "connect" {
+        return line == str_concat("connected to ",address) ||
+               line == str_concat("already connected to ",address);
+    }
+    if action == "disconnect" { return line == str_concat("disconnected ",address); }
+    let prompt = "Enter pairing code:";
+    let mut message = line;
+    if line.starts_with(prompt) {
+        message = device_text.trim(sys.slice(line,str_len(prompt) as usize,str_len(line) as usize));
+    }
+    let paired = str_concat("Successfully paired to ",address);
+    message == paired || (message.starts_with(str_concat(paired," [guid=")) &&
+        message.ends_with("]") && !message.contains("\n") && !message.contains("\r"))
+}
+
+fn failure(reason: &str) -> &str {
+    json.cat("{\"ok\":false,\"reason\":",json.quote(reason),"}")
+}
+
+pub fn handle(req: &str, adb: &str) -> &str {
+    if str_len(req) > 512 || !json.request(req) { return json.error("Invalid wireless request"); }
+    let names = json.keys(req);
+    for i in 0..names.len() {
+        let name = names[i];
+        if name != "key" && name != "trust" && name != "action" && name != "endpoint" && name != "code" {
+            return json.error("Unexpected wireless request field");
+        }
+    }
+    if !json.boolval(req,"trust") { return json.error("Confirm you trust this device and network"); }
+    let action = json.get(req,"action");
+    if action != "pair" && action != "connect" && action != "disconnect" {
+        return json.error("Unknown wireless action");
+    }
+    let address = json.get(req,"endpoint");
+    if !json.field(req,"endpoint").starts_with("\"") || !endpoint(address) {
+        return json.error("Enter the private IPv4 address and port shown on your phone");
+    }
+    let mut input = "";
+    if action == "pair" {
+        let code = json.get(req,"code");
+        if !json.field(req,"code").starts_with("\"") || !pairing_code(code) {
+            return json.error("Enter the six digits shown in Pair using pairing code");
+        }
+        input = str_concat(code,"\n");
+    } else if !json.field(req,"code").is_empty() {
+        return json.error("Only pairing accepts a code");
+    }
+    if !adb.starts_with("/") { return failure("tools"); }
+    // ADB passes the code to its server. Do not send it to a remote server
+    // or launch a client/server configured to trace protocol messages.
+    let socket = sys.env("ADB_SERVER_SOCKET");
+    if (!socket.is_empty() && !socket.starts_with("localfilesystem:/")) ||
+        !sys.env("ANDROID_ADB_SERVER_ADDRESS").is_empty() || !sys.env("ANDROID_ADB_SERVER_PORT").is_empty() ||
+        !sys.env("ADB_TRACE").is_empty() {
+        return failure("environment");
+    }
+    if sys.lock(sys.join(sys.env("BS_SESSION"),"wireless.lock"),true,false) < 0 {
+        return failure("busy");
+    }
+    let mut args: Vec<&str> = Vec.new();
+    args.push(adb); args.push(action); args.push(address);
+    let result = sys.run(&args,"",input,15000,8192);
+    if result.timed_out { return failure("timeout"); }
+    if result.truncated { return failure("response"); }
+    if result.code == 127 || result.err.contains("unknown command") { return failure("tools"); }
+    if result.code != 0 || !acknowledged(action,address,result.out) { return failure(action); }
+    "{\"ok\":true}"
+}

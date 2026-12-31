@@ -6,6 +6,8 @@
 <title>Bloodroid Studio</title>
 <link rel="stylesheet" href="/studio.css">
 <link rel="stylesheet" href="/mirror.css">
+<link rel="stylesheet" href="/profiler.css">
+<link rel="stylesheet" href="/wireless.css">
 <link rel="icon" href="/mark.svg">
 <script type="module" src="/studio.js"></script>
 </head>
@@ -60,6 +62,7 @@
   <div class="divider"></div>
   <label class="selector"><i data-i="phone"></i><select id="device" aria-label="Deployment device"><option value="">No devices</option></select></label>
   <button data-action="run" class="primary" title="Run app (F5)"><i data-i="play"></i>Run</button>
+  <button data-action="apply" class="green" title="Apply changes (may reinstall and restart the app)" aria-label="Apply changes"><i data-i="bolt"></i></button>
   <button data-action="debug" class="green" title="Debug app"><i data-i="bug"></i></button>
   <button data-action="stop" class="red" title="Stop app"><i data-i="stop"></i></button>
 </header>
@@ -116,6 +119,7 @@
     <button data-tool="Logcat"><i data-i="log"></i>Logcat</button>
     <button data-tool="Debug"><i data-i="bug"></i>Debug</button>
     <button data-tool="Devices"><i data-i="phone"></i>Devices</button>
+    <button data-tool="Profiler"><i data-i="pulse"></i>Profiler</button>
     <span class="spacer"></span><button id="collapse" title="Toggle panel"><i data-i="up"></i></button>
   </div>
   <div id="output" hidden></div>

@@ -51,6 +51,7 @@ pub fn scan(adb: &str, cwd: &str, wanted: &str) -> Scan {
     }
     let mut rows = String.new();
     rows.push_str("[");
+    let deadline = sys.now_ms() + 2500;
     let mut found = 0;
     let mut status = "";
     for i in 1..lines.len() {
@@ -69,6 +70,10 @@ pub fn scan(adb: &str, cwd: &str, wanted: &str) -> Scan {
         if rows.len() > 1 { rows.push_str(","); }
         rows.push_str(cat("{\"serial\":", q(serial), ",\"state\":"));
         rows.push_str(cat(q(state), ",\"model\":", q(model)));
+        if state == "device" && avd.console(serial) && sys.now_ms() < deadline {
+            let name = avd.name(adb,serial);
+            if !name.is_empty() { rows.push_str(str_concat(",\"avd\":",q(name))); }
+        }
         rows.push_str("}");
     }
     if !wanted.is_empty() {

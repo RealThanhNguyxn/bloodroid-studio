@@ -9,3 +9,4 @@ native/guest
 guest/image
 guest/provision
 guest/runner
+native/profiler

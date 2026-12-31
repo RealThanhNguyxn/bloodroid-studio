@@ -24,7 +24,7 @@ function hostPath(inherited, platform = process.platform) {
 const operations = new Set([
   'info', 'open', 'create', 'refresh', 'read', 'save', 'analyze', 'index', 'search',
   'tools', 'install', 'license', 'progress', 'cancel', 'virtual', 'execute', 'screen',
-  'devices', 'debug'
+  'devices', 'debug', 'wireless', 'profileSample'
 ])
 const MiB = 1024 * 1024
 

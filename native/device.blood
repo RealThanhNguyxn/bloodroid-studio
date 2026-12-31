@@ -1,11 +1,15 @@
 // One request per worker. Only the debugger monitor outlives a request.
 mod sys;
+mod wireless;
 mod json;
 mod device_text;
+mod avd;
 mod device_target;
 mod mirror_frames;
 mod mirror;
 mod device_jdb;
+mod artifact_digest;
+mod deploy;
 
 fn cat(a: &str, b: &str, c: &str) -> &str { json.cat(a,b,c) }
 fn q(s: &str) -> &str { json.quote(s) }
@@ -43,7 +47,7 @@ fn avds(emulator: &str, wanted: &str) -> Scan {
     let mut found = false;
     for i in 0..lines.len() {
         let name = lines[i];
-        if !device_text.avd(name) { continue; }
+        if !device_text.avd(name) || str_len(name) > 255 { continue; }
         if names.len() > 1 { names.push_str(","); }
         names.push_str(q(name));
         if name == wanted { found = true; }
@@ -56,10 +60,17 @@ fn avds(emulator: &str, wanted: &str) -> Scan {
 fn inventory() -> &str {
     let adb = tool("adb");
     let phones = scan(adb, "", "");
-    let virtuals = avds(tool("emulator"), "");
+    let emulator = avd.executable();
+    let virtuals = avds(emulator, "");
     let path = if adb.is_empty() { "null" } else { q(adb) };
     let mut result = cat("{\"devices\":", phones.rows, ",\"avds\":");
     result = cat(result, virtuals.rows, cat(",\"adbPath\":", path, ""));
+    result = cat(result,",\"emulatorPath\":",q(emulator));
+    if emulator.is_empty() {
+        result = str_concat(result,",\"avdHint\":\"Android Emulator not found. Install it with the Android SDK Manager or set ANDROID_HOME to your SDK.\"");
+    } else if virtuals.rows == "[]" && virtuals.error.is_empty() {
+        result = str_concat(result,",\"avdHint\":\"No Android virtual devices found. Create one in Android Studio Device Manager, then refresh.\"");
+    }
     let mut errors = "";
     if !phones.error.is_empty() {
         errors = q(phones.error);
@@ -159,7 +170,7 @@ fn result(ok: bool, log: &str, artifact: &str) -> &str {
 
 fn start_avd(name: &str) -> &str {
     if !device_text.avd(name) { return result(false, "Invalid AVD name.", ""); }
-    let emulator = tool("emulator");
+    let emulator = avd.executable();
     let check = avds(emulator, name);
     if !check.error.is_empty() { return result(false, check.error, ""); }
     let mut args = argv(emulator, "");
@@ -186,37 +197,6 @@ fn adb_cmd(t: &device_target.Target, command: &str, ms: i32) -> sys.Output {
 
 fn output(r: &sys.Output) -> &str {
     joined(device_text.trim(r.out), device_text.trim(r.err))
-}
-
-fn confirms(s: &str, install: bool) -> bool {
-    let lines = device_text.split(s, true);
-    for i in 0..lines.len() {
-        if install && lines[i] == "Success" { return true; }
-        if !install && lines[i].starts_with("Status:") {
-            return device_text.trim(json.slice(lines[i], 7, lines[i].as_bytes().len())) == "ok";
-        }
-    }
-    false
-}
-
-fn deploy(t: &device_target.Target, apk: &str, component: &str) -> Scan {
-    let mut args = argv(t.adb, t.serial);
-    args.push("install"); args.push("-r"); args.push(apk);
-    let install_ms = if t.cwd.is_empty() { 120000 } else { 480000 };
-    let install = sys.run(&args, t.cwd, "", install_ms, 1048576);
-    let install_err = problem(&install, "adb install");
-    if !install_err.is_empty() { return scan_error(install_err); }
-    let log = output(&install);
-    if !confirms(log, true) { return scan_error(joined(log, "ADB did not confirm installation.")); }
-    let start_ms = if t.cwd.is_empty() { 30000 } else { 90000 };
-    let launch = adb_cmd(t, str_concat("shell am start -W -n ", component), start_ms);
-    let launch_err = problem(&launch, "am start");
-    if !launch_err.is_empty() { return scan_error(joined(log, launch_err)); }
-    let details = output(&launch);
-    if !confirms(details, false) {
-        return scan_error(joined(joined(log, details), "Android did not confirm launch."));
-    }
-    Scan { rows: joined(log, details), error: "" }
 }
 
 fn attach(t: &device_target.Target, pid: &str, log: &str, artifact: &str) -> &str {
@@ -254,7 +234,21 @@ fn attach(t: &device_target.Target, pid: &str, log: &str, artifact: &str) -> &st
 fn execute(req: &str) -> &str {
     let action = text(req, "action");
     if action == "emulator" { return start_avd(text(req, "avd")); }
-    if action != "run" && action != "stop" && action != "logcat" && action != "debug" {
+    if action == "emulator-connect" || action == "emulator-stop" {
+        let serial = text(req,"serial");
+        let name = text(req,"avd");
+        let stop = action == "emulator-stop";
+        if !avd.console(serial) || !device_text.avd(name) { return result(false,"Invalid emulator target.",""); }
+        if stop && !json.boolval(req,"confirm") { return result(false,"Confirm stopping the emulator.",""); }
+        let adb = tool("adb");
+        let check = scan(adb,"",serial);
+        if !check.error.is_empty() { return result(false,check.error,""); }
+        let error = avd.control(adb,serial,name,stop);
+        if !error.is_empty() { return result(false,error,""); }
+        let label = if stop { "Stopping " } else { "Connected to " };
+        return result(true,cat(label,name,str_concat(" on ",serial)),"");
+    }
+    if action != "run" && action != "apply" && action != "stop" && action != "logcat" && action != "debug" {
         return json.error("Unknown device action");
     }
     let artifact = sys.read(session("artifact.json"), 4194304);
@@ -278,17 +272,17 @@ fn execute(req: &str) -> &str {
         return result(true,cat("Stopped ", package, cat(" on ", t.serial, ".")),artifact);
     }
     let mut log = "";
-    if action == "run" || action == "debug" {
+    if action == "run" || action == "apply" || action == "debug" {
         let component = device_text.component(package,text(artifact,"activity"));
         if component.is_empty() { return result(false,"Invalid or missing launcher activity.",artifact); }
         let apk = text(artifact,"apk");
         if !apk.starts_with("/") || !apk.ends_with(".apk") || !sys.is_file(apk) {
             return result(false,"APK not found. Build the app first.",artifact);
         }
-        let deployed = deploy(&t, apk, component);
+        let deployed = deploy.run(t.adb,t.serial,t.cwd,artifact,component,action == "apply");
         if !deployed.error.is_empty() { return result(false, deployed.error,artifact); }
         log = deployed.rows;
-        if action == "run" { return result(true,log,artifact); }
+        if action != "debug" { return result(true,log,artifact); }
     }
     let find = adb_cmd(&t,str_concat("shell pidof ", package),5000);
     let pid = device_text.trim(find.out);
@@ -306,6 +300,7 @@ fn execute(req: &str) -> &str {
 
 fn dispatch(op: &str, req: &str) -> &str {
     if op == "debug" { return device_jdb.message(req); }
+    if op == "wireless" { return wireless.handle(req,tool("adb")); }
     if op == "close" {
         if !device_jdb.close() { return json.error("Could not close debugger"); }
         sys.remove(session("jdb.log"));

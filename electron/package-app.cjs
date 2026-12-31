@@ -7,6 +7,7 @@ const programs = fs.readFileSync(path.resolve(__dirname, '../packaging/native.li
 const assets = [
   main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/mirror.cjs', 'electron/icon.png',
   'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js',
+  'web/profiler.js', 'web/profiler.css', 'web/wireless.js', 'web/wireless.css',
   'web/mirror.js', 'web/mirror.css', 'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
 ]
 

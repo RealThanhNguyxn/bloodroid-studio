@@ -120,6 +120,7 @@ fn switch_project(path: &str, create: bool, req: &str) -> &str {
         call("device", "close", "{}");
     }
     sys.remove(state("artifact.json"));
+    sys.remove(state("deploy.json"));
     if !remember(canonical, token) { return json.error("Cannot save project session"); }
     info
 }
@@ -162,8 +163,10 @@ fn ready(req: &str) -> bool {
 
 fn execute(req: &str) -> &str {
     let action = json.get(req, "action");
-    let build = str_eq(action, "build") || str_eq(action, "run") || str_eq(action, "debug");
-    let emulator = str_eq(action, "emulator");
+    let build = str_eq(action, "build") || str_eq(action, "run") ||
+        str_eq(action, "debug") || str_eq(action, "apply");
+    let emulator = str_eq(action, "emulator") || str_eq(action, "emulator-connect") ||
+        str_eq(action, "emulator-stop");
     if !build && !emulator && !str_eq(action, "logcat") && !str_eq(action, "stop") {
         return json.error("Unknown action");
     }
@@ -257,6 +260,19 @@ fn scoped(op: &str, req: &str) -> &str {
         if !ready(req) { return json.error("Virtual device is not ready"); }
         sys.replace_worker(sys.join(sys.env("BS_BIN"), "device"), "mirror", serial);
         return json.error("Could not launch the device worker");
+    }
+    if str_eq(op, "wireless") {
+        if !json.boolval(req, "trust") { return json.error("Explicit confirmation required"); }
+        if str_len(req) > 512 { return json.error("Invalid wireless request"); }
+        let env = configure();
+        if failed(env) { return env; }
+        return call("device", op, req);
+    }
+    if str_eq(op, "profileSample") {
+        let env = configure();
+        if failed(env) { return env; }
+        if !ready(req) { return json.error("Virtual device is not ready"); }
+        return call("profiler", op, req);
     }
     if str_eq(op, "execute") { return execute(req); }
     if str_eq(op, "debug") || str_eq(op, "screen") {

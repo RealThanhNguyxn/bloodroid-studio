@@ -5,6 +5,7 @@ mod json;
 mod scaffold;
 mod apk;
 mod build_cache;
+mod artifact_digest;
 
 fn create_file(path: &str, text: &str) -> bool {
     sys.mkdirs(sys.parent(path)) && sys.create(path, text)
@@ -160,12 +161,12 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -
             return apk.fail("Build inputs changed during compilation. Build again.");
         }
     }
-    let digest = build_cache.content(staged);
+    let digest = json.get(result,"sha256");
     if linked(output,sys.env("BS_PROJECT")) || !sys.rename(staged,output) {
         return apk.fail("Cannot publish debug APK");
     }
     build_cache.save(&state,key,work,result,digest);
-    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"))
+    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"),digest)
 }
 
 // A single trailing declarations block may extend the generated script.
@@ -258,7 +259,7 @@ fn build(req: &str) -> &str {
     apk.cleanup(work);
     if json.boolval(result, "ok") && str_len(notes.as_str()) > 0 {
         return apk.success(str_concat(notes.as_str(),json.get(result,"log")),output,
-                           json.get(result,"package"),json.get(result,"activity"));
+                           json.get(result,"package"),json.get(result,"activity"),json.get(result,"sha256"));
     }
     result
 }

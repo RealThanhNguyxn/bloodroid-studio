@@ -240,14 +240,17 @@ pub fn fail(reason: &str) -> &str {
     json.cat("{\"ok\":false,\"apk\":\"\",\"package\":\"\",\"activity\":\"\",\"log\":", json.quote(reason), "}")
 }
 
-pub fn success(log: &str, path: &str, id: &str, activity: &str) -> &str {
+pub fn success(log: &str, path: &str, id: &str, activity: &str, sha: &str) -> &str {
     let head = json.cat("{\"ok\":true,\"log\":", json.quote(log), ",\"apk\":");
     let data = json.cat(json.quote(path), ",\"package\":", json.quote(id));
-    json.cat(head, data, json.cat(",\"activity\":", json.quote(activity), "}"))
+    let tail = json.cat(",\"sha256\":",json.quote(sha),"}");
+    json.cat(head, data, json.cat(",\"activity\":", json.quote(activity), tail))
 }
 
 pub fn verify(input: &str, log: &str) -> &str {
     if !sys.is_file(input) || sys.is_link(input) { return fail("Missing debug APK"); }
+    let sha = artifact_digest.content(input);
+    if str_len(sha) != 64 { return fail("Cannot fingerprint the APK"); }
     let dir = sys.parent(input);
     let mut check = signer("verify");
     check.push(input);
@@ -258,6 +261,7 @@ pub fn verify(input: &str, log: &str) -> &str {
     let result = sys.run(&dump, dir, "", 15000, 262144);
     let id = between(result.out, "package: name='", "'");
     let activity = between(result.out, "\nlaunchable-activity: name='", "'");
-    if result.code != 0 || str_len(id) == 0 { return fail("Cannot read APK package name"); }
-    success(log, input, id, activity)
+    if result.code != 0 || result.truncated || result.timed_out || str_len(id) == 0 { return fail("Cannot read APK package name"); }
+    if artifact_digest.content(input) != sha { return fail("APK changed during verification. Build again."); }
+    success(log, input, id, activity, sha)
 }

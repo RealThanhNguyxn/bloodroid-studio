@@ -94,7 +94,7 @@ test('real Java APK, scoped deploy, PID-filtered logs and failed rebuild', {
   const calls = actions()
   assert.ok(calls.every(argv => argv[1] === 'B'))
   assert.deepEqual(calls[0], ['-s','B','install','-r',built.apk])
-  assert.ok(calls[1].at(-1).startsWith('com.example.orbit/'))
+  assert.ok(calls.some(a => a[4] === 'start' && a.at(-1).startsWith('com.example.orbit/')))
   assert.ok(calls.some(argv => argv.includes('--pid=313')))
   assert.equal(calls.at(-1).at(-1), 'com.example.orbit')
   write('app/src/main/java/com/example/orbit/MainActivity.java','bad java')
