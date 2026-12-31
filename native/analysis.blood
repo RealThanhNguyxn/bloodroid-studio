@@ -2,17 +2,22 @@
 // conversion share one UTF-8 input without a native subprocess per file.
 mod json;
 mod sys;
+mod mem;
 mod files;
+mod tree;
 mod project_search;
 mod resources;
-mod project_index;
 mod coordinates;
 mod lexer;
 mod xml_check;
 mod compose;
 mod code_scan;
 mod code_model;
+mod index_store;
+mod index_link;
+mod project_index;
 mod code_index;
+mod code_store;
 mod code_resolve;
 mod code_navigation;
 mod code_actions;
@@ -116,7 +121,7 @@ fn dispatch(op: &str, request: &str) -> &str {
     let root = sys.env("BS_PROJECT");
     if str_len(root) == 0 { return json.error("Open a project first"); }
     if str_eq(op, "search") { return project_search.search(root, request); }
-    if str_eq(op, "index") { return project_index.index(root); }
+    if str_eq(op, "index") { return project_index.index(root, request); }
     if str_eq(op, "code") { return code_actions.run(root, request); }
     json.error("Unknown analysis operation")
 }

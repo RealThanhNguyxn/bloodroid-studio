@@ -8,6 +8,9 @@ pub fn source(path: &str) -> bool {
     path.ends_with(".java") || path.ends_with(".kt")
 }
 
+// Not an error: the project is analysed from the persistent index instead.
+pub fn large() -> &str { "\0large" }
+
 fn field(out: &mut String, value: &str) {
     out.push_str(value);
     out.push('\t');
@@ -80,9 +83,31 @@ pub fn project(root: &str, active: &str, changes: &str, all: bool,
                docs: &mut Vec<Source>, defs: &mut Vec<code_model.Symbol>) -> &str {
     let keys = json.keys(changes);
     if keys.len() > 100 { return "Too many unsaved documents"; }
+    // One walk yields paths, stamps and sizes. Sources that cannot fit the
+    // limits below are never read here.
     let mut stamps: Vec<&str> = Vec.new();
-    let paths = files.list_stamped(root,false,&mut stamps);
-    if paths.len() > 10000 { return "Open a smaller project for code intelligence"; }
+    let mut paths: Vec<&str> = Vec.new();
+    let limit = tree.eager();
+    let mut weight: usize = 0;
+    let mut w = tree.open(root,false);
+    let mut full = mem.new(512);
+    while paths.len() <= limit && tree.next(&mut w) {
+        let count = tree.count(&mut w);
+        let mut k: usize = 0;
+        while k < count && paths.len() <= limit {
+            let item = tree.file_name(&mut w,k);
+            let n = mem.length(item);
+            full.len = 0;
+            mem.copy(&mut full,w.path.p,w.path.len);
+            mem.copy(&mut full,item,n);
+            paths.push(mem.keep(full.p,full.len));
+            stamps.push(mem.keep(tree.file_stamp(&mut w,k),w.width));
+            if mem.ends(item,n,".java") || mem.ends(item,n,".kt") { weight += tree.file_size(&mut w,k); }
+            k += 1;
+        }
+    }
+    tree.close(&mut w);
+    if paths.len() > limit || weight > 8388608 { return large(); }
     let session = sys.env("BS_SESSION");
     let file = sys.join(session,"code-v1");
     let can_cache = session.starts_with("/");
@@ -129,7 +154,7 @@ pub fn project(root: &str, active: &str, changes: &str, all: bool,
         }
         if str_len(text) > 524288 || files.failed(files.checked(text)) { return "Invalid or oversized project source"; }
         total += str_len(text);
-        if total > 8388608 || defs.len() > 30000 { return "Code index limit reached. Open a smaller project."; }
+        if total > 8388608 || defs.len() > 30000 { return large(); }
         text = code_scan.normalize(text);
         docs.push(Source { path,text,stamp,edited:overlay });
         if !overlay && hit {

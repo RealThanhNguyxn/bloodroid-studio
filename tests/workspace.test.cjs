@@ -139,10 +139,31 @@ test('binary, malformed UTF-8 and 512 KiB limit are checked on bytes', t => {
   }
 })
 
-test('10,000 editable files allowed, additional files require a narrower root', t => {
+test('10,000 files are listed at once and larger projects open by folder', t => {
   const {root, call} = fixture(t)
   for (let i = 0; i < 10000; i++) fs.writeFileSync(join(root,i+'.kt'),'')
   assert.equal(call('info').files.length, 10000)
-  fs.writeFileSync(join(root,'extra.java'),'')
-  assert.match(call('open',{root}).error,/Too many files/)
+  assert.equal(call('info').partial, undefined)
+  fs.mkdirSync(join(root,'app/src'),{recursive:true})
+  fs.writeFileSync(join(root,'app/src/Extra.java'),'')
+  const info = call('open',{root})
+  assert.equal(info.error, undefined)
+  assert.equal(info.partial, true)
+  assert.deepEqual(info.files, [])
+  const first = call('list',{dir:''})
+  assert.deepEqual(first.dirs, ['app'])
+  assert.equal(first.files.length, 1999)
+  assert.equal(first.next, 2000)
+  let count = first.files.length, next = first.next
+  while (next !== null) {
+    const page = call('list',{dir:'',offset:next})
+    assert.deepEqual(page.dirs, [])
+    count += page.files.length
+    next = page.next
+  }
+  assert.equal(count, 10000)
+  assert.deepEqual(call('list',{dir:'app/src'}), {dir:'app/src',dirs:[],files:['Extra.java'],next:null})
+  for (const dir of ['missing','../..','/etc','app/'])
+    assert.ok(call('list',{dir}).error, dir)
+  assert.deepEqual(call('read',{path:'app/src/Extra.java'}).text, '')
 })

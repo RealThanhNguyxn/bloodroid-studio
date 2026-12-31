@@ -10,18 +10,34 @@ Puoi modificare il codice Java, Kotlin e XML, effettuare ricerche nelle modifich
 
 | Piattaforma | Download | Installazione |
 | --- | --- | --- |
-| Ubuntu 24.04 · amd64 · **0.3.0** | [`bloodroid-studio_0.3.0_amd64.deb`][ubuntu]<br>95.6 MiB | Apri il pacchetto in [App Center][install]. Ubuntu installa gli strumenti per compilare offline il progetto di esempio in Java. |
-| macOS 13+ · Apple Silicon · **0.3.0** | [`Bloodroid-Studio-0.3.0-arm64.tar.xz`][mac-arm]<br>80.2 MiB | Estrai l’archivio e trascina **Bloodroid Studio.app** nella cartella Applications. |
-| macOS 13+ · Intel · **0.3.0** | [`Bloodroid-Studio-0.3.0-x64.tar.xz`][mac-intel]<br>88.9 MiB | Estrai l’archivio e trascina **Bloodroid Studio.app** nella cartella Applications. |
+| Ubuntu 24.04 · amd64 · **0.3.1** | [`bloodroid-studio_0.3.1_amd64.deb`][ubuntu]<br>95.6 MiB | Apri il pacchetto in [App Center][install]. Ubuntu installa gli strumenti per compilare offline il progetto di esempio in Java. |
+| macOS 13+ · Apple Silicon · **0.3.1** | [`Bloodroid-Studio-0.3.1-arm64.tar.xz`][mac-arm]<br>80.2 MiB | Estrai l’archivio e trascina **Bloodroid Studio.app** nella cartella Applications. |
+| macOS 13+ · Intel · **0.3.1** | [`Bloodroid-Studio-0.3.1-x64.tar.xz`][mac-intel]<br>89.0 MiB | Estrai l’archivio e trascina **Bloodroid Studio.app** nella cartella Applications. |
 | Windows · x64 · Portatile · **0.2.0** | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | Estrai l’intero archivio in un percorso locale breve che contenga solo caratteri ASCII, ad esempio `C:\Bloodroid`. Usa solo caratteri ASCII anche nei percorsi dei progetti. Avvia `Bloodroid Studio.exe`. |
 
-[SHA256SUMS · 0.3.0][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [Codice sorgente (0.3.0 tar.gz)][source]
+[SHA256SUMS · 0.3.1][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [Codice sorgente (0.3.1 tar.gz)][source]
 
-Aggiorna manualmente tramite [GitHub Releases][releases]. La versione 0.3.0 per Ubuntu e macOS introduce il riutilizzo delle fasi di compilazione verificate, la duplicazione dello schermo del dispositivo, migliorie alla distribuzione, la navigazione nel codice, le anteprime Compose e i commit Git locali. Il terminale Bash è disponibile solo su Linux.
+Aggiorna manualmente tramite [GitHub Releases][releases]. La versione 0.3.1 per Ubuntu e macOS introduce il riutilizzo delle fasi di compilazione verificate, la duplicazione dello schermo del dispositivo, migliorie alla distribuzione, la navigazione nel codice, le anteprime Compose e i commit Git locali. Il terminale Bash è disponibile solo su Linux. Windows resta alla versione 0.2.0 finché la sua build non supporterà il nuovo motore per progetti di grandi dimensioni.
 
 **Versioni di anteprima.** Le [app per macOS][mac] hanno una firma ad hoc e non sono state autenticate da Apple. Gatekeeper potrebbe bloccarle. La versione per Windows non è firmata ed è stata testata solo con Wine. Apri solo le versioni di cui ti fidi.
 
 ![Modifica del layout XML di Orbit con l’anteprima in tempo reale accanto al codice][workspace]
+
+## Progetti di grandi dimensioni · Bloodroid Studio 0.3.1
+
+Ora si aprono progetti di qualsiasi dimensione. Il limite di 10,000 file non c’è più. Studio salva l’indice su disco, rilegge solo i file modificati e indicizza in background mentre continui a lavorare.
+
+| Misura | 0.3.0 | 0.3.1 |
+| --- | ---: | ---: |
+| Progetto più grande che si può aprire | 10,000 file | Nessun limite. Testato con 100,000 file |
+| Prima indicizzazione di Thunderbird per Android (8,695 file) | 14.2 s | 1.33 s |
+| Memoria di indicizzazione per 22.8 MB di XML di risorse | 6,375 MiB | 84 MiB |
+| Prima indicizzazione di 100,000 file | Non possibile | 37 s · 104 MiB |
+| Passaggio successivo su 100,000 file invariati | Non possibile | 0.43 s |
+
+![Modifica di un file Kotlin in un progetto da 100,000 file mentre la barra di stato mostra l’indicizzazione in corso][indexing]
+
+Misure effettuate su una VM Linux a quattro core. Il progetto da 100,000 file è sintetico. Windows 0.2.0 non include questo motore. [Metodo e risultati][perf]
 
 ## Test delle prestazioni · Bloodroid Studio 0.2.0
 
@@ -81,6 +97,7 @@ npm run test:desktop
 [install]: ../installer.md
 [mac]: ../../packaging/macos/README.md
 [workspace]: ../workspace.png
+[indexing]: ../images/large-project/editing-while-indexing.png
 [perf]: ../../perf/README.md
 [data]: ../../perf/orbit.json
 [verification]: ../verification.md
@@ -95,11 +112,11 @@ npm run test:desktop
 [tests]: ../../tests/README.md
 [desktop]: ../electron.md
 [router]: ../../native/router.blood
-[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio_0.3.0_amd64.deb
-[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-arm64.tar.xz
-[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-x64.tar.xz
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio_0.3.1_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/Bloodroid-Studio-0.3.1-x64.tar.xz
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
-[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/SHA256SUMS
-[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio-0.3.0-source.tar.gz
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.1/bloodroid-studio-0.3.1-source.tar.gz
 [releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
 [win-checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS

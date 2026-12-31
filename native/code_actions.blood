@@ -1,4 +1,4 @@
-// One action per analysis process; all paths are matched against files.list.
+// One action per analysis process; all paths are matched against the project listing.
 // Completions are immutable text edits, in the same UTF-16 coordinates as rename.
 fn add_import(path: &str, h: &code_model.Header, qualified: &str) -> &str {
     let after = str_len(h.pkg) != 0 || h.first > 1 && h.insert > 0;
@@ -102,6 +102,144 @@ fn diagnostics(path: &str, t: &Vec<code_scan.Word>, h: &code_model.Header,
     json.cat("{\"diagnostics\":[",out.as_str(),"]}")
 }
 
+// Every source that mentions the target, in project order, read in full.
+fn mentions(sc: &mut code_store.Scope, root: &str, edits: &str, keys: &Vec<&str>, active: &str,
+            name: &str, rename: bool, docs: &mut Vec<code_index.Source>,
+            defs: &mut Vec<code_model.Symbol>) -> &str {
+    let overlays = keys.len();
+    let word = mem.ptr(name);
+    let m = str_len(name) as usize;
+    let mut w = tree.open(root, false);
+    let mut src = mem.new(65536);
+    let mut full = mem.new(512);
+    let mut bytes: usize = 0;
+    let mut error = "";
+    while str_len(error) == 0 && tree.next(&mut w) {
+        let total = tree.count(&mut w);
+        let mut i: usize = 0;
+        while i < total {
+            let item = tree.file_name(&mut w, i);
+            let slot = i;
+            i += 1;
+            let n = mem.length(item);
+            let java = mem.ends(item, n, ".java");
+            if !java && !mem.ends(item, n, ".kt") { continue; }
+            full.len = 0;
+            mem.copy(&mut full, w.path.p, w.path.len);
+            mem.copy(&mut full, item, n);
+            let mut edited = false;
+            let mut text = "";
+            let mut k: usize = 0;
+            while k < overlays {
+                if mem.is(full.p, full.len, keys[k]) {
+                    let value = json.field(edits, keys[k]);
+                    if !value.starts_with("\"") { error = "Expected unsaved text"; }
+                    text = json.unquote(value);
+                    edited = true;
+                    break;
+                }
+                k += 1;
+            }
+            let current = mem.is(full.p, full.len, active);
+            if !edited {
+                let failure = tree.load(&mut src, tree.dir_fd(&mut w), item, w.os);
+                if failure != 0 {
+                    if current || rename { error = "Cannot safely read all required project sources"; }
+                    continue;
+                }
+                let hit = mem.find(src.p, src.len, 0, word, m) < src.len ||
+                    (rename && java && mem.seek(src.p, src.len, 0, "\\u") < src.len);
+                if !hit && !current { continue; }
+                text = mem.keep(src.p, src.len);
+            }
+            bytes += str_len(text) as usize;
+            if docs.len() >= 4000 || bytes > 67108864 { error = "Too many candidate references"; break; }
+            let stamp = if edited { "" } else { mem.keep(tree.file_stamp(&mut w, slot), w.width) };
+            code_store.add(sc, mem.keep(full.p, full.len), text, stamp, edited, true, docs, defs);
+        }
+    }
+    tree.close(&mut w);
+    error
+}
+
+// The same actions for a project beyond the in-memory limits. Results
+// reflect the persistent index for every file that is not open.
+fn large(root: &str, request: &str, action: &str, path: &str, edits: &str, all: bool) -> &str {
+    let keys = json.keys(edits);
+    if keys.len() > 100 { return json.error("Too many unsaved documents"); }
+    let mut sc = code_store.open(root);
+    if str_eq(action,"symbols") { return code_store.symbols(&mut sc, json.get(request,"query")); }
+    let mut docs: Vec<code_index.Source> = Vec.new();
+    let mut defs: Vec<code_model.Symbol> = Vec.new();
+    let mut text = "";
+    let mut edited = false;
+    let mut i: usize = 0;
+    while i < keys.len() {
+        let key = keys[i];
+        i += 1;
+        if !code_index.source(key) || !files.valid(key) { continue; }
+        let value = json.field(edits,key);
+        if !value.starts_with("\"") { return json.error("Expected unsaved text"); }
+        let body = json.unquote(value);
+        if str_len(body) > 524288 || files.failed(files.checked(body)) { return json.error("Invalid or oversized project source"); }
+        if str_eq(key,path) { text = body; edited = true; continue; }
+        code_store.add(&mut sc,key,body,"",true,false,&mut docs,&mut defs);
+    }
+    if !edited {
+        text = files.read(root,path);
+        if files.failed(text) { return json.error("Unknown project source"); }
+    }
+    let stamp = if edited { "" } else { files.stamp(root,path) };
+    code_store.add(&mut sc,path,text,stamp,edited,true,&mut docs,&mut defs);
+    code_store.settle(&mut sc,&mut defs);
+    text = docs[docs.len()-1].text;
+    let offset_value = json.field(request,"offset");
+    let caret = if str_len(offset_value) == 0 { 0usize } else { code_scan.decimal(offset_value,1000000) };
+    let mut t: Vec<code_scan.Word> = Vec.new();
+    let mut imports: Vec<code_model.Import> = Vec.new();
+    let state = code_scan.scan(text,path.ends_with(".kt"),caret,&mut t);
+    if caret > state.units { return json.error("Invalid UTF-16 offset"); }
+    let h = code_model.header(text,&t,&mut imports);
+    let token = code_scan.selected(&t,caret);
+    if str_eq(action,"complete") {
+        if state.hidden { return "{\"items\":[]}"; }
+        if token != 0 && code_scan.name_ok(t[token].text) && caret > t[token].start {
+            code_store.named(&mut sc,sys.slice(t[token].text,0,caret-t[token].start),true,200,&mut defs);
+        }
+        return complete(path,caret,token,&t,&h,&imports,&defs);
+    }
+    if str_eq(action,"diagnostics") {
+        // Import suggestions need every project type with an unresolved name.
+        let mut asked = index_link.exact(256);
+        let mut k = h.first;
+        while k < t.len() && asked.count < 400 {
+            let w = t[k];
+            k += 1;
+            if !w.id || w.start <= h.insert { continue; }
+            let c = mem.byte(mem.ptr(w.text),0);
+            if c < 65 || c > 90 { continue; }
+            if index_link.add(&mut asked,mem.ptr(w.text),str_len(w.text) as usize) {
+                code_store.named(&mut sc,w.text,false,8,&mut defs);
+            }
+        }
+        return diagnostics(path,&t,&h,&imports,&defs);
+    }
+    let id = code_resolve.resolve(&t,token,path,&h,&imports,&defs);
+    if !all || id == 0 || id > defs.len() || code_model.local(&defs[id-1]) || defs[id-1].private {
+        return code_navigation.navigate(root,action,id,json.get(request,"newName"),&defs,&docs);
+    }
+    // Start again with every source that mentions the name read in full.
+    let name = defs[id-1].name;
+    let mut wide = code_store.open(root);
+    let mut sources: Vec<code_index.Source> = Vec.new();
+    let mut found: Vec<code_model.Symbol> = Vec.new();
+    let error = mentions(&mut wide,root,edits,&keys,path,name,str_eq(action,"rename"),&mut sources,&mut found);
+    if str_len(error) > 0 { return json.error(error); }
+    code_store.settle(&mut wide,&mut found);
+    let target = code_resolve.resolve(&t,token,path,&h,&imports,&found);
+    code_navigation.navigate(root,action,target,json.get(request,"newName"),&found,&sources)
+}
+
 pub fn run(root: &str, request: &str) -> &str {
     let action = json.get(request,"action");
     let path = json.get(request,"path");
@@ -115,6 +253,7 @@ pub fn run(root: &str, request: &str) -> &str {
     let mut docs: Vec<code_index.Source> = Vec.new();
     let mut defs: Vec<code_model.Symbol> = Vec.new();
     let error = code_index.project(root,path,edits,all,&mut docs,&mut defs);
+    if str_eq(error,code_index.large()) { return large(root,request,action,path,edits,all); }
     if str_len(error) > 0 { return json.error(error); }
     if project { return code_navigation.symbols(&defs); }
     let mut i: usize = 0;

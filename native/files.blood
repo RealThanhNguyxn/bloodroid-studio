@@ -1,4 +1,4 @@
-// Source policy shared by workspace and analysis. Directory descriptors pin
+// Source policy shared by workspace, traversal and analysis. Directory descriptors pin
 // each ancestor while names are resolved, including newly created folders.
 mod sys;
 
@@ -7,8 +7,6 @@ bridge "C" Files {
     fn mkdirat(parent: i32, name: *const u8, mode: i32) -> i32;
     fn fstatat(parent: i32, name: *const u8, buf: *mut u8, flags: i32) -> i32;
     fn fstat(fd: i32, buf: *mut u8) -> i32;
-    fn dup(fd: i32) -> i32;
-    fn memcmp(a: *const u8, b: *const u8, length: i64) -> i32;
 }
 
 // Invalid reads carry a NUL-prefixed reason. Empty text is a valid file.
@@ -42,27 +40,43 @@ pub fn checked(s: &str) -> &str {
     s
 }
 
-fn source(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    let mut start = bytes.len();
-    while start > 0 && bytes[start-1] != 46 { start -= 1; }
-    if start < 2 || start == bytes.len() || bytes.len()-start > 10 { return false; }
-    let mut ext = String.new();
-    ext.push_str("|");
-    while start < bytes.len() {
-        let mut c = bytes[start];
+// Editable text extensions, matched without allocating per name.
+pub fn source_at(name: *mut u8, n: usize) -> bool {
+    let mut start = n;
+    while start > 0 && mem.byte(name, start - 1) != 46 { start -= 1; }
+    if start < 2 || start == n || n - start > 10 { return false; }
+    let mut ext = [0u8; 12];
+    ext[0] = 124;
+    let mut len: usize = 1;
+    while start < n {
+        let mut c = mem.byte(name, start);
         if c >= 65 && c <= 90 { c += 32; }
         if c < 97 || c > 122 { return false; }
-        ext.push(c as char);
+        ext[len] = c;
+        len += 1;
         start += 1;
     }
-    ext.push_str("|");
-    "|java|kt|kts|gradle|xml|txt|properties|pro|json|md|aidl|toml|cpp|c|h|blood|yaml|yml|".contains(ext.as_str())
+    ext[len] = 124;
+    let known = "|java|kt|kts|gradle|xml|txt|properties|pro|json|md|aidl|toml|cpp|c|h|blood|yaml|yml|";
+    let total = str_len(known) as usize;
+    mem.find(mem.ptr(known), total, 0, &mut ext as *mut u8, len + 1) < total
 }
 
-fn allowed(dir: &str) -> bool {
-    str_len(dir) > 0 && !dir.starts_with(".") && !str_eq(dir,"build") &&
-        !str_eq(dir,"node_modules") && !str_eq(dir,"dist") && !str_eq(dir,"__pycache__")
+fn source(name: &str) -> bool { source_at(mem.ptr(name), str_len(name) as usize) }
+
+// Folders that can never be opened, listed or saved to.
+pub fn allowed_at(dir: *mut u8, n: usize) -> bool {
+    n > 0 && mem.byte(dir, 0) != 46 && !mem.is(dir, n, "build") && !mem.is(dir, n, "node_modules") &&
+        !mem.is(dir, n, "dist") && !mem.is(dir, n, "__pycache__")
+}
+
+fn allowed(dir: &str) -> bool { allowed_at(mem.ptr(dir), str_len(dir) as usize) }
+
+// Tool output that the tree, search and index skip outside a source root.
+// Files inside stay readable, and .bloodroidignore can list them again.
+pub fn generated_at(dir: *mut u8, n: usize) -> bool {
+    mem.is(dir, n, "out") || mem.is(dir, n, "target") || mem.is(dir, n, "bin") || mem.is(dir, n, "obj") ||
+        mem.is(dir, n, "captures") || mem.is(dir, n, "Pods") || mem.is(dir, n, "DerivedData") || mem.is(dir, n, "venv")
 }
 
 pub fn basename(path: &str) -> &str {
@@ -210,95 +224,4 @@ fn fingerprint(buf: &[u16;128], os: i32) -> &str {
         i += 1;
     }
     key.as_str()
-}
-
-fn before(a: &str, b: &str) -> bool {
-    // Avoid allocating two slice descriptors on every comparison.
-    let left = str_len(a);
-    let right = str_len(b);
-    let n = if left < right { left } else { right };
-    let order = @unsafe { Files.memcmp(a as *const u8,b as *const u8,n) };
-    order < 0 || (order == 0 && left < right)
-}
-
-// Heapsort avoids quadratic work and deep recursion for sorted checkouts.
-fn sift(v: &mut Vec<&str>, start: usize, stop: usize) {
-    let mut i = start;
-    while 2*i+1 < stop {
-        let mut child = 2*i+1;
-        if child+1 < stop && before(v[child],v[child+1]) { child += 1; }
-        if !before(v[i],v[child]) { return; }
-        let tmp = v[i];
-        v[i] = v[child];
-        v[child] = tmp;
-        i = child;
-    }
-}
-fn sort(v: &mut Vec<&str>) {
-    let mut n = v.len();
-    let mut i = n/2;
-    while i > 0 {
-        i -= 1;
-        sift(v,i,n);
-    }
-    while n > 1 {
-        n -= 1;
-        let tmp = v[0];
-        v[0] = v[n];
-        v[n] = tmp;
-        sift(v,0,n);
-    }
-}
-
-fn walk(dir: i32, prefix: &str, resources: bool, os: i32, result: &mut Vec<&str>,
-        capture: bool, stamps: &mut Vec<&str>) {
-    let mut names = sys.list_fd(Files.dup(dir));
-    sort(&mut names);
-    let mut dirs: Vec<&str> = Vec.new();
-    let assets = resources && (prefix.starts_with("res/") || prefix.contains("/res/"));
-    let mut i: usize = 0;
-    while i < names.len() && result.len() <= 10000 {
-        let name = names[i];
-        i += 1;
-        if failed(checked(name)) { continue; }
-        let mut buf = [0u16;128];
-        let kind = mode_at(dir,name,os,&mut buf) & 0xf000;
-        if kind == 0x4000 && allowed(name) { dirs.push(name); }
-        if kind == 0x8000 && (assets || source(name)) {
-            result.push(str_concat(prefix,name));
-            if capture { stamps.push(fingerprint(&buf,os)); }
-        }
-    }
-    i = 0;
-    while i < dirs.len() && result.len() <= 10000 {
-        let name = dirs[i];
-        let sub = Files.openat(dir,sys.c(name),dir_flags(os),0);
-        if sub >= 0 {
-            let path = str_concat(str_concat(prefix,name),"/");
-            walk(sub,path,resources,os,result,capture,stamps);
-            sys.close(sub);
-        }
-        i += 1;
-    }
-}
-
-fn collect(root: &str, resources: bool, capture: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
-    let mut result: Vec<&str> = Vec.new();
-    let dir = root_fd(root);
-    if dir >= 0 {
-        walk(dir,"",resources,sys.platform(),&mut result,capture,stamps);
-        sys.close(dir);
-    }
-    result
-}
-
-pub fn list(root: &str, resources: bool) -> Vec<&str> {
-    let mut unused: Vec<&str> = Vec.new();
-    collect(root,resources,false,&mut unused)
-}
-
-// Pass an empty vector to receive one stamp per path, including resources.
-// Reuse the no-follow stat above instead of reopening every ancestor.
-pub fn list_stamped(root: &str, resources: bool, stamps: &mut Vec<&str>) -> Vec<&str> {
-    collect(root,resources,true,stamps)
 }

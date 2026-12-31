@@ -325,10 +325,12 @@ export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFi
     async function prepare(s,result,live) {
         if (result.error) throw Error(result.error)
         if (result.truncated) throw Error('The result is incomplete. Narrow the change and try again.')
-        const files = new Set(getProject().files)
+        // A large project is not listed in full. Saving validates each path.
+        const project = getProject()
+        const files = new Set(project.files)
         const groups = new Map()
         for (const change of result.changes || []) {
-            if (!files.has(change.path) || !supported(change.path))
+            if ((!project.partial && !files.has(change.path)) || !supported(change.path))
                 throw Error('The proposed file is outside this project.')
             if (!groups.has(change.path)) groups.set(change.path,[])
             groups.get(change.path).push(change)

@@ -45,3 +45,11 @@ define void @println_i64(i64 %number) {
   call i32 @fflush(ptr null)
   ret void
 }
+
+; A borrowed string from raw parts. Building the pair in Blood would
+; allocate a descriptor that the runtime never releases.
+define { ptr, i64 } @bs_view(ptr %data, i64 %size) {
+  %first = insertvalue { ptr, i64 } poison, ptr %data, 0
+  %both = insertvalue { ptr, i64 } %first, i64 %size, 1
+  ret { ptr, i64 } %both
+}
