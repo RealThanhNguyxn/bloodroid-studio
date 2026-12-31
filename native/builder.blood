@@ -6,6 +6,7 @@ mod scaffold;
 mod apk;
 mod build_cache;
 mod artifact_digest;
+mod forge_dex;
 
 fn create_file(path: &str, text: &str) -> bool {
     sys.mkdirs(sys.parent(path)) && sys.create(path, text)
@@ -163,7 +164,7 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>, l
         let compile_error = apk.compile(work, &java, &kt, libs, log);
         if str_len(compile_error) > 0 { return apk.fail(compile_error); }
         let dex = sys.now_ms();
-        let dex_error = apk.dex(work, libs);
+        let dex_error = forge_dex.dex(work, libs, log);
         apk.timing(log, "DEX", dex);
         if str_len(dex_error) > 0 { return apk.fail(dex_error); }
     }
