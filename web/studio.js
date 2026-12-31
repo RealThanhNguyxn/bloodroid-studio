@@ -20,7 +20,8 @@ let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
 // A project beyond the listing limit is browsed one folder at a time.
 let folders = new Map(), listed = new Set(), paths = new Set()
-let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve()
+let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve(), debugging
+let applyOnSave, applyQueued
 
 function node(tag, text = '', cls = '') {
   const el = document.createElement(tag)
@@ -72,7 +73,7 @@ const editor = createEditor($('editor'), {
     $('position').textContent = line+' : '+column
     if (current) Object.assign(current,{line,column})
   },
-  onSave() { saveAll([current]) }
+  onSave() { save([current]) }
 })
 function requestTrust(callback) {
   if (trusted || compilerTrusted) return callback()
@@ -281,6 +282,10 @@ async function saveBatch(key,files) {
   drawTabs()
   status(modified().length?'Unsaved changes':'Saved')
   reindex()
+  return count
+}
+async function save(files) {
+  if (await saveAll(files)) applySaved()
 }
 window.addEventListener('beforeunload',event => {
   if (modified().length) { event.preventDefault(); event.returnValue = true }
@@ -583,8 +588,8 @@ $('addFile').onclick = $('newFile').onclick = () => ask('New file','Create',[['p
   await refresh()
   await openFile(path)
 })
-$('save').onclick = () => saveAll([current])
-$('saveAll').onclick = () => saveAll()
+$('save').onclick = () => save([current])
+$('saveAll').onclick = () => save()
 $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
 async function loadProject(info) {
   intelligence.reset()
@@ -606,7 +611,8 @@ async function loadProject(info) {
   document.body.classList.toggle('starting',!info.root)
   if (!info.root) return setup.welcome()
   refreshDevices()
-  trusted = compilerTrusted = false
+  trusted = compilerTrusted = debugging = false
+  setApplyOnSave(false)
   tabs.clear()
   resources.clear()
   folded.clear()
@@ -801,6 +807,7 @@ function debug(command,delay=70) {
     if (project.key !== projectKey || (epoch !== debugEpoch && !command)) return
     const result = await api('debug',{command})
     if (epoch !== debugEpoch) return
+    debugging = result.active
     logs.Debug = result.log
     if (tool === 'Debug') {
       $('output').querySelector('pre').textContent = logs.Debug
@@ -813,44 +820,76 @@ function debug(command,delay=70) {
   })
   debugQueue = next.catch(warn)
 }
-async function execute(action,avd,emulatorSerial) {
+function requestDevice() {
+  showTool('Devices')
+  refreshDevices()
+  warn('Select a connected device first.')
+}
+function trustBuild(label,callback) {
+  const key = project.key
+  ask('Trust this project?', label, [],() => {
+    if (project.key !== key) return
+    trusted = true
+    callback()
+  }, 'Building may access the network and execute scripts in '+project.root+'. Trust also allows compiler checks while editing. This choice lasts until you switch projects or close Studio.')
+}
+function setApplyOnSave(on) {
+  applyOnSave = on
+  $('applyOnSave').setAttribute('aria-pressed',on)
+  $('applyOnSave').title = on ? 'Stop applying on save' : 'Apply on save (may reinstall and restart the app)'
+}
+$('applyOnSave').onclick = () => {
+  if (applyOnSave) return setApplyOnSave(false)
+  if (!$('device').value) return requestDevice()
+  if (trusted) return setApplyOnSave(true)
+  trustBuild('Trust & apply on save',() => setApplyOnSave(true))
+}
+// Saves made while a task is running share one Apply after it finishes.
+function applySaved() {
+  if (!applyOnSave) return
+  if (running) applyQueued = true
+  else if (debugging) status('Saved. Apply on save is paused while debugging.')
+  else if (!$('device').value) warn('Saved. Select a connected device to apply changes.')
+  else execute('apply',undefined,undefined,true)
+}
+async function execute(action,avd,emulatorSerial,auto) {
   if (running) return
   const build = ['run','debug','build','apply'].includes(action)
   const serial = emulatorSerial || $('device').value
-  if (!serial && !['build','emulator'].includes(action)) {
-    showTool('Devices')
-    refreshDevices()
-    return warn('Select a connected device first.')
-  }
-  if (mac && build) {
+  if (!serial && !['build','emulator'].includes(action)) return requestDevice()
+  if (mac && build && !auto) {
     const key = project.key
     const tools = await api('tools')
-    if (key !== project.key) return
+    if (key !== project.key || running) return
     const kotlin = project.partial || project.files.some(p => p.endsWith('.kt'))
     if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) {
       return setup.open(kotlin ? 'kotlin' : 'java')
     }
   }
   const buildKey = project.key
-  if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
-    if (project.key !== buildKey) return
-    trusted = true
-    execute(action,avd)
-  }, 'Building may access the network and execute scripts in '+project.root+'. Trust also allows compiler checks while editing. This choice lasts until you switch projects or close Studio.')
+  if (build && !trusted) return trustBuild('Trust & '+action,() => execute(action,avd))
   const emulator = ['emulator','emulator-connect','emulator-stop'].includes(action)
   const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug'})[action] || 'Build'
-  if (['run','stop','debug','apply'].includes(action)) stopDebugPolling()
+  if (['run','stop','debug','apply'].includes(action)) {
+    stopDebugPolling()
+    debugging = false
+  }
+  let ok = false
+  // An automatic Apply leaves the open panel alone until there is a failure.
+  const visible = () => !auto || tool === destination
   document.body.classList.add('busy')
   running = true
   for (const b of all('[data-action]')) b.disabled = true
   try {
-    if (build) await saveAll()
+    // An automatic Apply builds what was saved and leaves other edited tabs alone.
+    if (build && !auto) await saveAll()
     if (project.key !== buildKey) return
     status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
-    showTool(destination)
+    if (visible()) showTool(destination)
     const result = await api('execute',{action,serial,trust:trusted,avd,confirm:action==='emulator-stop'})
-    status(result.ok ? action+' completed' : action+' failed')
+    ok = result.ok
+    status(ok ? action+' completed' : action+' failed')
     logs[destination] = result.log
     if (emulator && result.ok) {
       if (action==='emulator-stop' && screenSession?.serial===serial) endScreen()
@@ -861,7 +900,10 @@ async function execute(action,avd,emulatorSerial) {
       }
     }
     if (!result.ok && result.log.includes('Kotlin tools missing or damaged')) setup.open('kotlin')
-    if (action === 'debug' && result.ok) debug('')
+    if (action === 'debug' && result.ok) {
+      debugging = true
+      debug('')
+    }
   } catch (error) {
     status(action+' failed')
     logs[destination] = error.message
@@ -869,8 +911,14 @@ async function execute(action,avd,emulatorSerial) {
     running = false
     document.body.classList.remove('busy')
     for (const b of all('[data-action]')) b.disabled = false
-    showTool(destination)
-    $('output').scrollTop = $('output').scrollHeight
+    if (visible() || !ok) {
+      showTool(destination)
+      $('output').scrollTop = $('output').scrollHeight
+    }
+    if (applyQueued) {
+      applyQueued = false
+      applySaved()
+    }
   }
 }
 for (const b of all('[data-action]')) b.onclick = () => execute(b.dataset.action)
@@ -883,7 +931,7 @@ $('showDevices').onclick = () => { showTool('Devices'); refreshDevices() }
 document.addEventListener('keydown',e=>{
   if (e.defaultPrevented || document.querySelector('dialog[open]') || !project?.root) return
   const mod = e.ctrlKey || e.metaKey, key = e.key.toLowerCase()
-  if (mod && key === 's') saveAll(e.shiftKey?modified():[current])
+  if (mod && key === 's') save(e.shiftKey?modified():[current])
   else if (mod && key === 'f' && e.shiftKey) showSide('Search')
   else if (mod && key === 't') showSide('Symbols')
   else if (mod && key === 'g') $('position').click()

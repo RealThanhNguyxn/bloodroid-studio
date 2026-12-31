@@ -27,6 +27,7 @@ if it disappears. Each device has its own Android app data.
 Choose **Run** after checking the selected target. Trust a project only if
 you know what its build scripts do. [Apply changes](deploy.md) can leave an
 unchanged app running. A changed APK can require installation and a restart.
+Turn on [Apply on save](deploy.md#apply-on-save) to repeat this after each save.
 
 Use **Devices → View screen** to [control the display](mirror-ui.md).
 ![Android 9 guest showing the new caption after Apply](images/android-live.png)
