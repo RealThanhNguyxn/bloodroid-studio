@@ -5,6 +5,8 @@ mod json;
 mod scaffold;
 mod apk;
 mod build_cache;
+mod artifact_digest;
+mod forge_dex;
 
 fn create_file(path: &str, text: &str) -> bool {
     sys.mkdirs(sys.parent(path)) && sys.create(path, text)
@@ -102,7 +104,35 @@ fn gradle(root: &str, output: &str, reason: &str) -> &str {
     apk.verify(output, str_concat("Gradle :app:assembleDebug\n",log))
 }
 
-fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -> &str {
+fn custom_project(root: &str, src: &str) -> bool {
+    sys.exists(sys.join(root, "gradlew")) || sys.exists(sys.join(root, "build.gradle")) ||
+       sys.exists(sys.join(root,"build.gradle.kts")) || sys.exists(sys.join(root, "buildSrc")) ||
+       sys.exists(sys.join(root,"settings.gradle.kts")) || sys.exists(sys.join(root,"app/build.gradle.kts")) ||
+       sys.exists(sys.join(root,"app/src/debug")) || sys.exists(sys.join(root,"gradle.properties")) ||
+       !supported_sources(src)
+}
+
+fn local_tree(suffix: &str) -> bool {
+    str_eq(suffix, "dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }")
+}
+
+// Rehashing known paths catches edits and removals but misses newly added jars.
+fn current_inputs(src: &str, suffix: &str, libs: &Vec<&str>, kotlin: bool, expected: &str) -> bool {
+    let root = sys.env("BS_PROJECT");
+    let mut current: Vec<&str> = Vec.new();
+    if linked(src,root) || custom_project(root,src) || !apk.gather(src,"",&mut current,0) { return false; }
+    if local_tree(suffix) {
+        let mut fresh: Vec<&str> = Vec.new();
+        let mut notes = String.new();
+        if str_len(dependencies(root,suffix,&mut fresh,&mut notes)) > 0 { return false; }
+        if kotlin { fresh.push(sys.env("BS_KOTLIN_STDLIB")); }
+        return str_eq(expected,build_cache.snapshot(&current,&fresh,kotlin).all);
+    }
+    str_eq(expected,build_cache.snapshot(&current,libs,kotlin).all)
+}
+
+fn direct(suffix: &str, src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>, log: &mut String) -> &str {
+    let start = sys.now_ms();
     let mut java: Vec<&str> = Vec.new();
     let mut kt: Vec<&str> = Vec.new();
     let mut inputs: Vec<&str> = Vec.new();
@@ -131,47 +161,68 @@ fn direct(src: &str, work: &str, id: &str, output: &str, libs: &mut Vec<&str>) -
     if str_len(key_error) > 0 { return apk.fail(key_error); }
     let state = build_cache.snapshot(&inputs, &*libs, kt.len() > 0);
     let cached = build_cache.reuse_apk(&state, output);
+    apk.timing(log, "Check inputs and APK", start);
     if str_len(cached) > 0 { return cached; }
-    let resource_error = apk.resources(src, work, id);
+    if str_len(state.all) == 0 { log.push_str("Cache unavailable. Building from source.\n"); }
+    else if str_len(state.record) == 0 { log.push_str("First build. No previous record.\n"); }
+    else if str_eq(state.all, json.get(state.record,"inputs")) {
+        log.push_str("Previous APK missing or changed. Rebuilding.\n");
+    } else { log.push_str("Build inputs changed. Checking reusable stages.\n"); }
+    let resources = sys.now_ms();
+    let resource_error = build_cache.resources(&state, src, work, id, log);
+    apk.timing(log, "Resources", resources);
     if str_len(resource_error) > 0 { return apk.fail(resource_error); }
     let mut generated: Vec<&str> = Vec.new();
     if !apk.gather(sys.join(work, "gen"), ".java", &mut generated, 0) {
         return apk.fail("Invalid generated files");
     }
+    let lookup = sys.now_ms();
     let key = build_cache.dex_key(&state, &generated);
     let hit = build_cache.reuse_dex(&state, key, work);
-    if !hit {
+    if hit {
+        apk.timing(log, "DEX cache hit. Code and resource IDs unchanged. Skipped compilation and DEX", lookup);
+    } else {
+        if str_len(key) > 0 && str_eq(key,json.get(state.record,"code")) {
+            log.push_str("Cached DEX missing or changed. Recompiling.\n");
+        } else if str_len(state.record) > 0 {
+            log.push_str("Recompiling code and resource IDs with current libraries and tools.\n");
+        }
         apk.extend(&mut java, &generated);
-        let compile_error = apk.compile(work, &java, &kt, libs);
+        let compile_error = apk.compile(work, &java, &kt, libs, log);
         if str_len(compile_error) > 0 { return apk.fail(compile_error); }
-        let dex_error = apk.dex(work, libs);
+        let dex = sys.now_ms();
+        let dex_error = forge_dex.dex(work, libs, log);
+        apk.timing(log, "DEX", dex);
         if str_len(dex_error) > 0 { return apk.fail(dex_error); }
     }
-    let pack_error = apk.pack(work);
+    let stages = build_cache.capture(&state,key,work,&generated);
+    let pack_error = apk.pack(work, log);
     if str_len(pack_error) > 0 { return apk.fail(pack_error); }
-    let status = if hit { "DEX cache hit. " } else { "Direct Android build. " };
     let staged = sys.join(work,"signed.apk");
-    let result = apk.verify(staged, str_concat(status,"Signed and verified debug APK."));
+    let verify = sys.now_ms();
+    let result = apk.verify(staged, "Direct Android build. Signed and verified debug APK.");
+    apk.timing(log, "Verify", verify);
     if !json.boolval(result,"ok") { return result; }
-    if str_len(state.all) > 0 {
-        let mut current: Vec<&str> = Vec.new();
-        if !apk.gather(src, "", &mut current, 0) ||
-           !str_eq(state.all, build_cache.snapshot(&current, &*libs, kt.len() > 0).all) {
-            return apk.fail("Build inputs changed during compilation. Build again.");
-        }
+    let publish = sys.now_ms();
+    if str_len(state.all) > 0 && !current_inputs(src,suffix,&*libs,kt.len() > 0,state.all) {
+        return apk.fail("Build inputs changed during compilation. Build again.");
     }
-    let digest = build_cache.content(staged);
+    let digest = json.get(result,"sha256");
+    if !str_eq(artifact_digest.content(staged),digest) {
+        return apk.fail("APK changed before publication. Build again.");
+    }
     if linked(output,sys.env("BS_PROJECT")) || !sys.rename(staged,output) {
         return apk.fail("Cannot publish debug APK");
     }
-    build_cache.save(&state,key,work,result,digest);
-    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"))
+    build_cache.save(&state,key,work,result,&generated,&stages);
+    apk.timing(log, "Recheck inputs, publish and save cache", publish);
+    apk.success(json.get(result,"log"),output,json.get(result,"package"),json.get(result,"activity"),digest)
 }
 
 // A single trailing declarations block may extend the generated script.
 // The resolver parses the entire block and rejects arbitrary Gradle logic.
 fn dependencies(root: &str, suffix: &str, libs: &mut Vec<&str>, notes: &mut String) -> &str {
-    let local = str_eq(suffix, "dependencies { implementation fileTree(dir: 'libs', include: ['*.jar']) }");
+    let local = local_tree(suffix);
     let mut args = apk.command(sys.join(sys.env("BS_BIN"), "deps"));
     args.push(if local { "local" } else { "resolve" });
     let child = sys.run(&args, root, "{}", 90000, 262144);
@@ -216,6 +267,7 @@ fn supported_sources(src: &str) -> bool {
 }
 
 fn build(req: &str) -> &str {
+    let start = sys.now_ms();
     if !json.boolval(req, "trust") { return apk.fail("Build requires project trust"); }
     let root = sys.env("BS_PROJECT");
     if !root.starts_with("/") || !sys.is_dir(root) { return apk.fail("Open an Android project first"); }
@@ -230,11 +282,7 @@ fn build(req: &str) -> &str {
     let simple = str_eq(settings, scaffold.settings()) && script.starts_with(prefix);
     let mut suffix = "";
     if simple { suffix = scaffold.trim(sys.slice(script, str_len(prefix) as usize, str_len(script) as usize)); }
-    if sys.exists(sys.join(root, "gradlew")) || sys.exists(sys.join(root, "build.gradle")) ||
-       sys.exists(sys.join(root,"build.gradle.kts")) || sys.exists(sys.join(root, "buildSrc")) ||
-       sys.exists(sys.join(root,"settings.gradle.kts")) || sys.exists(sys.join(root,"app/build.gradle.kts")) ||
-       sys.exists(sys.join(root,"app/src/debug")) || sys.exists(sys.join(root,"gradle.properties")) ||
-       !supported_sources(src) || (str_len(suffix) > 0 && !suffix.starts_with("dependencies")) ||
+    if custom_project(root,src) || (str_len(suffix) > 0 && !suffix.starts_with("dependencies")) ||
        (!simple && (sys.exists(sys.join(root,"settings.gradle")) || sys.exists(sys.join(root,"app/build.gradle")))) {
         return gradle(root, output, "Custom Android build requires Gradle.");
     }
@@ -254,13 +302,12 @@ fn build(req: &str) -> &str {
     if !sys.mkdirs(sys.parent(output)) { return apk.fail("Cannot create APK output directory"); }
     let work = apk.temp(sys.join(root, "app/build"));
     if str_len(work) == 0 { return apk.fail("Cannot stage debug build"); }
-    let result = direct(src, work, id, output, &mut libs);
+    let result = direct(suffix, src, work, id, output, &mut libs, &mut notes);
     apk.cleanup(work);
-    if json.boolval(result, "ok") && str_len(notes.as_str()) > 0 {
-        return apk.success(str_concat(notes.as_str(),json.get(result,"log")),output,
-                           json.get(result,"package"),json.get(result,"activity"));
-    }
-    result
+    apk.timing(&mut notes, "BloodForge total", start);
+    let log = str_concat(notes.as_str(),json.get(result,"log"));
+    if !json.boolval(result, "ok") { return apk.fail(log); }
+    apk.success(log,output,json.get(result,"package"),json.get(result,"activity"),json.get(result,"sha256"))
 }
 
 fn main() -> i32 {
