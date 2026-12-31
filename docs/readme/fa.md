@@ -8,24 +8,24 @@
 
 حتی بدون Android SDK هم می‌توانید به‌صورت آفلاین فایل‌های Java، Kotlin و XML را ویرایش کنید، در تغییرات ذخیره‌نشده جست‌وجو کنید، خطاها و هشدارها را بررسی کنید و پیش‌نمایش چیدمان‌ها را ببینید.
 
-## دانلود نسخهٔ 0.2.0
+## دانلودها
 
 | پلتفرم | دانلود | نصب |
 | --- | --- | --- |
-| Ubuntu 24.04 · amd64 | [`bloodroid-studio_0.2.0_amd64.deb`][ubuntu]<br>95.4 MiB | بسته را در [App Center][install] باز کنید. اوبونتو ابزارهای لازم برای ساخت آفلاین پروژهٔ نمونهٔ Java را نصب می‌کند. |
-| macOS 13+ · Apple Silicon | [`Bloodroid-Studio-0.2.0-arm64.tar.xz`][mac-arm]<br>79.9 MiB | فایل‌ها را از حالت فشرده خارج کنید و **Bloodroid Studio.app** را به پوشهٔ Applications بکشید. |
-| macOS 13+ · Intel | [`Bloodroid-Studio-0.2.0-x64.tar.xz`][mac-intel]<br>88.6 MiB | فایل‌ها را از حالت فشرده خارج کنید و **Bloodroid Studio.app** را به پوشهٔ Applications بکشید. |
-| Windows · x64 · قابل حمل | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | همهٔ فایل‌ها را در یک مسیر محلی کوتاه مانند `C:\Bloodroid` از حالت فشرده خارج کنید. در این مسیر و مسیر پروژه‌ها فقط از نویسه‌های ASCII استفاده کنید. سپس `Bloodroid Studio.exe` را اجرا کنید. |
+| Ubuntu 24.04 · amd64 · **0.3.0** | [`bloodroid-studio_0.3.0_amd64.deb`][ubuntu]<br>95.6 MiB | بسته را در [App Center][install] باز کنید. اوبونتو ابزارهای لازم برای ساخت آفلاین پروژهٔ نمونهٔ Java را نصب می‌کند. |
+| macOS 13+ · Apple Silicon · **0.3.0** | [`Bloodroid-Studio-0.3.0-arm64.tar.xz`][mac-arm]<br>80.2 MiB | فایل‌ها را از حالت فشرده خارج کنید و **Bloodroid Studio.app** را به پوشهٔ Applications بکشید. |
+| macOS 13+ · Intel · **0.3.0** | [`Bloodroid-Studio-0.3.0-x64.tar.xz`][mac-intel]<br>88.9 MiB | فایل‌ها را از حالت فشرده خارج کنید و **Bloodroid Studio.app** را به پوشهٔ Applications بکشید. |
+| Windows · x64 · قابل حمل · **0.2.0** | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | همهٔ فایل‌ها را در یک مسیر محلی کوتاه مانند `C:\Bloodroid` از حالت فشرده خارج کنید. در این مسیر و مسیر پروژه‌ها فقط از نویسه‌های ASCII استفاده کنید. سپس `Bloodroid Studio.exe` را اجرا کنید. |
 
-[SHA256SUMS][checksums] · [کد منبع (ZIP)][source]
+[SHA256SUMS · 0.3.0][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [کد منبع (0.3.0 tar.gz)][source]
 
-نسخهٔ پیش‌نمایش عمومی 0.2.0 را به‌صورت دستی از طریق [GitHub Releases][releases] به‌روز کنید. این نسخه شامل [استفادهٔ مجدد از مراحل ساخت در BloodForge (#5)][pr5]، [نمایش زندهٔ صفحهٔ دستگاه و بهبود استقرار (#6)][pr6] یا [بهبود امکانات هوشمند ویرایشگر، پیش‌نمایش‌ها، پایانه و Git (#7)][pr7] نیست. این تغییرات برای انتشار بعدی در نظر گرفته شده‌اند، مشروط به موفقیت در آزمون‌ها و ادغام کد.
+برنامه را به‌صورت دستی از طریق [GitHub Releases][releases] به‌روز کنید. نسخهٔ 0.3.0 برای Ubuntu و macOS از استفادهٔ مجدد از مراحل ساخت تأییدشده، نمایش صفحهٔ دستگاه، استقرار بهبودیافته، پیمایش کد، پیش‌نمایش Compose و ثبت تغییرات محلی در Git پشتیبانی می‌کند. پایانهٔ Bash فقط در Linux در دسترس است.
 
 **نسخه‌های پیش‌نمایش.** [برنامه‌های macOS][mac] امضای محلی (ad hoc) دارند و فرایند تأیید اپل (notarization) را طی نکرده‌اند. ممکن است Gatekeeper مانع اجرای آن‌ها شود. نسخهٔ Windows امضا ندارد و فقط در Wine آزمایش شده است. فقط نسخه‌هایی را باز کنید که به آن‌ها اعتماد دارید.
 
 ![ویرایش چیدمان XML برنامهٔ Orbit در کنار پیش‌نمایش زندهٔ آن][workspace]
 
-## سنجش عملکرد
+## سنجش عملکرد · Bloodroid Studio 0.2.0
 
 برنامهٔ کوچک Orbit را که به زبان Java نوشته شده است، به‌ترتیب در Bloodroid Studio 0.2.0 و Android Studio Rabbit 3 (2026.2.3 Patch 1) باز کردیم. هر محیط توسعه را جداگانه روی همان ماشین مجازی Ubuntu 24.04 x64 اجرا کردیم. هر عدد میانهٔ سه بار اندازه‌گیری است، به‌جز حجم پس از استخراج که فقط یک بار اندازه گرفتیم.
 
@@ -111,13 +111,11 @@ npm run test:desktop
 [tests]: ../../tests/README.md
 [desktop]: ../electron.md
 [router]: ../../native/router.blood
-[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/bloodroid-studio_0.2.0_amd64.deb
-[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-arm64.tar.xz
-[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-x64.tar.xz
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio_0.3.0_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-x64.tar.xz
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
-[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
-[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio-0.3.0-source.tar.gz
 [releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
-[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
-[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
-[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7
+[win-checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS

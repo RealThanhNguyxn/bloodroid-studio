@@ -6,24 +6,24 @@ Bloodroid Studio 是一款用于 Android 开发的桌面 IDE。运行在沙盒�
 
 即使没有安装 Android SDK，也能离线编辑 Java、Kotlin 和 XML 文件，搜索尚未保存的内容，查看诊断信息并预览布局。
 
-## 下载 0.2.0
+## 下载
 
 | 平台 | 下载 | 安装方法 |
 | --- | --- | --- |
-| Ubuntu 24.04 · amd64 | [`bloodroid-studio_0.2.0_amd64.deb`][ubuntu]<br>95.4 MiB | 用 [App Center][install] 打开安装包。Ubuntu 会安装离线构建 Java 示例项目所需的工具。 |
-| macOS 13+ · Apple Silicon | [`Bloodroid-Studio-0.2.0-arm64.tar.xz`][mac-arm]<br>79.9 MiB | 解压后，将 **Bloodroid Studio.app** 拖到 Applications 文件夹。 |
-| macOS 13+ · Intel | [`Bloodroid-Studio-0.2.0-x64.tar.xz`][mac-intel]<br>88.6 MiB | 解压后，将 **Bloodroid Studio.app** 拖到 Applications 文件夹。 |
-| Windows · x64 · 便携版 | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | 将整个压缩包解压到本地，选择较短且仅含 ASCII 字符的路径，例如 `C:\Bloodroid`。项目路径也只能包含 ASCII 字符。运行 `Bloodroid Studio.exe`。 |
+| Ubuntu 24.04 · amd64 · **0.3.0** | [`bloodroid-studio_0.3.0_amd64.deb`][ubuntu]<br>95.6 MiB | 用 [App Center][install] 打开安装包。Ubuntu 会安装离线构建 Java 示例项目所需的工具。 |
+| macOS 13+ · Apple Silicon · **0.3.0** | [`Bloodroid-Studio-0.3.0-arm64.tar.xz`][mac-arm]<br>80.2 MiB | 解压后，将 **Bloodroid Studio.app** 拖到 Applications 文件夹。 |
+| macOS 13+ · Intel · **0.3.0** | [`Bloodroid-Studio-0.3.0-x64.tar.xz`][mac-intel]<br>88.9 MiB | 解压后，将 **Bloodroid Studio.app** 拖到 Applications 文件夹。 |
+| Windows · x64 · 便携版 · **0.2.0** | [`Bloodroid-Studio-0.2.0-windows-x64.7z`][windows]<br>97.7 MiB | 将整个压缩包解压到本地，选择较短且仅含 ASCII 字符的路径，例如 `C:\Bloodroid`。项目路径也只能包含 ASCII 字符。运行 `Bloodroid Studio.exe`。 |
 
-[SHA256SUMS][checksums] · [源代码 (ZIP)][source]
+[SHA256SUMS · 0.3.0][checksums] · [SHA256SUMS · Windows 0.2.0][win-checksums] · [源代码 (0.3.0 tar.gz)][source]
 
-请通过 [GitHub Releases][releases] 手动更新 0.2.0 公开预览版。此版本不包含 [BloodForge 构建阶段复用 (#5)][pr5]、[设备实时投屏和部署改进 (#6)][pr6]或[编辑器智能辅助、预览、终端和 Git 改进 (#7)][pr7]。这些改动计划在下一版本推出，前提是通过测试并完成合并。
+请通过 [GitHub Releases][releases] 手动更新。Ubuntu 和 macOS 版 0.3.0 支持复用已验证的构建阶段、设备投屏、改进的部署流程、代码导航、Compose 预览和本地 Git 提交。Bash 终端仅限 Linux。
 
 **预览版注意事项**　[macOS 版应用][mac] 使用临时签名（ad hoc），未经 Apple 公证，Gatekeeper 可能会阻止其运行。Windows 版未签名，仅在 Wine 下测试过。请只打开来源可信的版本。
 
 ![在编辑器中修改 Orbit 的 XML 布局，右侧显示实时预览][workspace]
 
-## 性能基准测试
+## 性能基准测试 · Bloodroid Studio 0.2.0
 
 我们在同一台 Ubuntu 24.04 x64 虚拟机上，使用小型 Java 应用 Orbit 依次测试了 Bloodroid Studio 0.2.0 和 Android Studio Rabbit 3 (2026.2.3 Patch 1)。除解压后大小仅测量一次外，其余数据均为三次测试的中位数。
 
@@ -95,13 +95,11 @@ npm run test:desktop
 [tests]: ../../tests/README.md
 [desktop]: ../electron.md
 [router]: ../../native/router.blood
-[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/bloodroid-studio_0.2.0_amd64.deb
-[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-arm64.tar.xz
-[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-x64.tar.xz
+[ubuntu]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio_0.3.0_amd64.deb
+[mac-arm]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-arm64.tar.xz
+[mac-intel]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/Bloodroid-Studio-0.3.0-x64.tar.xz
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
-[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
-[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/SHA256SUMS
+[source]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.3.0/bloodroid-studio-0.3.0-source.tar.gz
 [releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
-[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
-[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
-[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7
+[win-checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
