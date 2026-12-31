@@ -73,7 +73,6 @@ function fixture(t) {
     if (args.join(' ') === 'devices -l') { console.log('List of devices attached\\n' + env.PHONES); return }
     const cmd = args.slice(2).join(' ')
     if (cmd.startsWith('shell pidof ')) { if (env.PIDS !== '') console.log(env.PIDS ?? '123'); else process.exitCode = 1 }
-    else if (cmd === 'jdwp') console.log(env.JDWP || '123')
     else if (cmd === 'forward --list') { if (fs.existsSync(env.MAPPING)) console.log(args[1] + ' tcp:' + env.PORT + ' jdwp:123') }
     else if (cmd === 'forward --no-rebind tcp:0 jdwp:123') { fs.writeFileSync(env.MAPPING, 'owned'); console.log(env.PORT) }
     else if (cmd === 'forward --remove tcp:' + env.PORT) fs.unlinkSync(env.MAPPING)
@@ -145,10 +144,13 @@ test('attach reports a missing or undebuggable process and leaves no forward', t
   assert.equal(answer.ok, false)
   assert.match(answer.log, /No debuggable process found/)
   f.env.PIDS = '123'
-  f.env.JDWP = '999'
+  // Nothing answers the JDWP handshake on the forwarded port.
+  f.env.PORT = '1'
   answer = f.call('attach', {serial:'phone'})
   assert.equal(answer.ok, false)
-  assert.equal(f.actions().filter(a => a[2] === 'forward' && a[3] !== '--list').length, 0)
+  assert.match(answer.log, /PID 123 does not accept a debugger/)
+  assert.deepEqual(f.actions().filter(a => a[2] === 'forward' && a[3] !== '--list').map(a => a[3]), ['--no-rebind', '--remove'])
+  assert.equal(fs.existsSync(f.env.MAPPING), false)
   assert.equal(f.debug('state').active, false)
   assert.match(f.call('attach', {serial:'missing'}).log, /not connected|Select|device/i)
 })

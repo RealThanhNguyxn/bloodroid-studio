@@ -122,12 +122,6 @@ fn probe(cfg: &Cfg) -> i32 {
     let found = adb(cfg,str_concat("shell pidof ",cfg.package),5000);
     let pid = device_text.trim(found.out);
     if found.code != 0 || !device_text.number(pid,2147483647,false) { return 1; }
-    // Some ADB versions keep streaming process changes instead of exiting.
-    let listed = adb(cfg,"jdwp",1500);
-    let pids = device_text.split(listed.out,false);
-    let mut debuggable = false;
-    for i in 0..pids.len() { if pids[i] == pid { debuggable = true; } }
-    if !debuggable { return 1; }
     let forwards = adb(cfg,"forward --list",5000);
     if forwards.code != 0 { fail(str_concat("Could not list ADB forwards. ",device_text.trim(forwards.err))); return 2; }
     let mut port = find(forwards.out,cfg.serial,pid,"");
@@ -274,19 +268,24 @@ fn tick(m: &mut Mon, cfg: &Cfg, ms: i32) {
     if (fds[3] >> 16) != 0 { serve(m,cfg); }
 }
 
-fn connect(m: &mut Mon) -> bool {
+// The process exists before its JDWP transport does, so a refused handshake
+// is retried for a while. No debuggable flag means it never succeeds.
+fn connect(m: &mut Mon, cfg: &Cfg) -> bool {
     let record = device_text.split(sys.read(debug_core.path("debug.port"),64),false);
     if record.len() != 3 { return false; }
     let port = debug_core.num(record[0]) as i32;
+    let deadline = sys.now_ms() + if cfg.launch { 20000 } else { 3000 };
     let mut fd = -1;
-    let mut tries = 0;
-    while tries < 20 && fd < 0 {
+    loop {
         fd = jdwp.dial(port);
-        if fd < 0 { MonOS.usleep(100000); }
-        tries += 1;
+        if fd >= 0 && jdwp.handshake(fd) { break; }
+        if fd >= 0 { sys.close(fd); }
+        fd = -1;
+        if sys.now_ms() > deadline || gone(m) { break; }
+        MonOS.usleep(100000);
     }
-    if fd < 0 || !jdwp.handshake(fd) {
-        fail("The app refused the debugger. Close any other debugger attached to it.");
+    if fd < 0 {
+        fail(json.cat("PID ",record[2]," does not accept a debugger. Run a debug build and close any other debugger."));
         return false;
     }
     let mut vm = jdwp.offline();
@@ -324,14 +323,14 @@ pub fn run() -> i32 {
     let mut ready = false;
     while !m.done && !ready {
         let code = fork_child(&mut m,&cfg,1,-1);
-        if code == 0 { ready = connect(&mut m); if !ready { m.done = true; } }
+        if code == 0 { ready = connect(&mut m,&cfg); if !ready { m.done = true; } }
         else if code == 2 || sys.now_ms() > deadline {
             if code != 2 {
                 fail(if cfg.launch { "The app did not start in time." }
                     else { "No debuggable process found. Run a debug build of the app first." });
             }
             m.done = true;
-        } else { tick(&mut m,&cfg,if sys.now_ms() - begun > 60000 { 1000 } else { 250 }); }
+        } else { tick(&mut m,&cfg,if sys.now_ms() - begun > 60000 { 1000 } else { 150 }); }
     }
     if ready {
         let code = fork_child(&mut m,&cfg,2,-1);
