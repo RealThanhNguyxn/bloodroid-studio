@@ -49,17 +49,23 @@ test('README translations are indexed and share working local paths and consiste
   }
 })
 
-test('package filenames point to the corresponding release assets', () => {
-  const { version } = require('../package.json')
-  const release = `https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v${version}`
+test('README downloads match the published previews for each platform', () => {
+  const release = 'https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v'
   const targets = links(english)
-  assert.equal(targets.get('checksums'), `${release}/SHA256SUMS`)
-  for (const file of pages) {
-    const packages = [...read(file).matchAll(/\[`([^`]+)`\]\[(ubuntu|mac-arm|mac-intel|windows)\]/g)]
-    assert.equal(packages.length, 4, file)
-    for (const [, filename, key] of packages) {
-      assert.equal(targets.get(key), `${release}/${filename}`, file)
-    }
+  assert.equal(targets.get('checksums'), release + '0.3.0/SHA256SUMS')
+  assert.equal(targets.get('win-checksums'), release + '0.2.0/SHA256SUMS')
+  assert.equal(targets.get('source'), release + '0.3.0/bloodroid-studio-0.3.0-source.tar.gz')
+  const packages = [
+    ['ubuntu', '0.3.0', 'bloodroid-studio_0.3.0_amd64.deb', 100218544],
+    ['mac-arm', '0.3.0', 'Bloodroid-Studio-0.3.0-arm64.tar.xz', 84113416],
+    ['mac-intel', '0.3.0', 'Bloodroid-Studio-0.3.0-x64.tar.xz', 93257328],
+    ['windows', '0.2.0', 'Bloodroid-Studio-0.2.0-windows-x64.7z', 102430280]
+  ]
+  for (const [key, version, filename, bytes] of packages) {
+    assert.equal(targets.get(key), release + version + '/' + filename)
+    const size = (bytes / 1048576).toFixed(1)
+    const label = `**${version}** | [\`${filename}\`][${key}]<br>${size} MiB`
+    for (const file of pages) assert.ok(read(file).includes(label), `${file}: missing ${label}`)
   }
 })
 
