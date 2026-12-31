@@ -17,6 +17,8 @@ Ngay cả khi không có Android SDK, bạn vẫn có thể làm việc ngoại 
 
 [SHA256SUMS][checksums] · [Mã nguồn (ZIP)][source]
 
+Hãy cập nhật thủ công bản xem trước công khai 0.2.0 qua [GitHub Releases][releases]. Bản này chưa có [khả năng tái sử dụng các bước dựng ứng dụng của BloodForge (#5)][pr5], [tính năng phản chiếu màn hình thiết bị trực tiếp và cải tiến triển khai (#6)][pr6] hay [cải tiến hỗ trợ thông minh trong trình soạn thảo, bản xem trước, thiết bị đầu cuối và Git (#7)][pr7]. Các thay đổi này dự kiến có trong bản phát hành tiếp theo nếu vượt qua kiểm thử và được hợp nhất.
+
 **Các bản thử nghiệm.** [Ứng dụng cho macOS][mac] được ký theo kiểu ad hoc và chưa được Apple công chứng (notarization). Gatekeeper có thể chặn ứng dụng. Bản Windows chưa được ký và chỉ mới được thử nghiệm trên Wine. Chỉ mở những bản dựng mà bạn tin cậy.
 
 ![Chỉnh sửa bố cục XML của Orbit với bản xem trước cập nhật trực tiếp ở bên cạnh][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

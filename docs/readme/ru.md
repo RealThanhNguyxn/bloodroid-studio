@@ -17,6 +17,8 @@ Bloodroid Studio — настольная среда разработки при
 
 [SHA256SUMS][checksums] · [Исходный код (ZIP)][source]
 
+Обновляйте общедоступную предварительную версию 0.2.0 вручную через [GitHub Releases][releases]. В неё не входят [повторное использование этапов сборки BloodForge (#5)][pr5], [трансляция экрана устройства в реальном времени и улучшения развёртывания (#6)][pr6] и [улучшения интеллектуальных подсказок редактора, предпросмотра, терминала и Git (#7)][pr7]. Эти изменения запланированы на следующий выпуск при условии успешного тестирования и слияния.
+
 **Предварительные сборки.** [Приложения для macOS][mac] имеют подпись ad hoc без нотарификации Apple. Gatekeeper может заблокировать их запуск. Сборка для Windows не подписана и проверена только в Wine. Запускайте лишь те сборки, которым доверяете.
 
 ![Редактирование XML-макета Orbit с предварительным просмотром изменений в реальном времени на соседней панели][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

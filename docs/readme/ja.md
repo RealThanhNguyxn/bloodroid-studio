@@ -17,6 +17,8 @@ Android SDK がなくても、オフラインで Java、Kotlin、XML の編集�
 
 [SHA256SUMS][checksums] · [ソースコード (ZIP)][source]
 
+公開プレビュー版 0.2.0 は [GitHub Releases][releases] から手動で更新してください。[BloodForge のビルド工程の再利用 (#5)][pr5]、[端末画面のリアルタイムミラーリングとデプロイの改善 (#6)][pr6]、[エディターの入力支援、プレビュー、ターミナル、Git の改善 (#7)][pr7]は含まれていません。いずれもテストとマージを条件に次回リリースでの提供を予定しています。
+
 **プレビュー版の注意点**　[macOS 版][mac] はアドホック署名のみで、Apple の公証を受けていないため、Gatekeeper が起動をブロックする場合があります。Windows 版は署名されておらず、動作確認は Wine 上でのみ行っています。信頼できるビルドだけを開いてください。
 
 ![Orbit の XML レイアウトを編集中の画面。右側にライブプレビューが表示されている][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

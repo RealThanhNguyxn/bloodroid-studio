@@ -17,6 +17,8 @@ Android SDK ছাড়াও অফলাইনে Java, Kotlin ও XML ফা
 
 [SHA256SUMS][checksums] · [সোর্স কোড (ZIP)][source]
 
+পাবলিক প্রিভিউ 0.2.0 আপডেট করতে [GitHub Releases][releases] থেকে নিজে নতুন সংস্করণ ডাউনলোড করে ইনস্টল করুন। এতে [BloodForge-এর বিল্ড ধাপের পুনর্ব্যবহার (#5)][pr5], [ডিভাইসের লাইভ স্ক্রিন মিররিং ও ডিপ্লয়মেন্টের উন্নতি (#6)][pr6] বা [এডিটরের স্মার্ট সহায়তা, প্রিভিউ, টার্মিনাল ও Git-এর উন্নতি (#7)][pr7] নেই। পরীক্ষায় উত্তীর্ণ হলে এবং কোড মার্জ হলে পরবর্তী রিলিজে এগুলো অন্তর্ভুক্ত করার পরিকল্পনা রয়েছে।
+
 **প্রিভিউ সংস্করণ।** [macOS অ্যাপগুলোতে][mac] অ্যাড হক স্বাক্ষর রয়েছে। Apple এগুলো নোটারাইজ করেনি, তাই Gatekeeper এগুলো চালু হতে বাধা দিতে পারে। Windows বিল্ডটি স্বাক্ষরবিহীন এবং কেবল Wine-এ পরীক্ষা করা হয়েছে। শুধু বিশ্বস্ত বিল্ড খুলুন।
 
 ![Orbit-এর XML লেআউট সম্পাদনার সময় পাশেই দেখা যাচ্ছে লাইভ প্রিভিউ][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

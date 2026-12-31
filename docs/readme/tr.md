@@ -17,6 +17,8 @@ Bloodroid Studio, Android uygulamaları geliştirmek için kullanılan bir masa�
 
 [SHA256SUMS][checksums] · [Kaynak kodu (ZIP)][source]
 
+Herkese açık 0.2.0 önizlemesini [GitHub Releases][releases] üzerinden elle güncelleyin. Bu sürümde [BloodForge derleme aşamalarının yeniden kullanımı (#5)][pr5], [canlı cihaz ekranı yansıtma ve dağıtım iyileştirmeleri (#6)][pr6] ve [akıllı editör desteği, önizleme, terminal ve Git iyileştirmeleri (#7)][pr7] yer almıyor. Bu değişiklikler testleri geçip ana dala birleştirilirse bir sonraki sürüme dahil edilecek.
+
 **Önizleme sürümleri.** [macOS uygulamaları][mac] ad hoc yöntemiyle imzalanmıştır ve Apple tarafından noter onayı verilmemiştir. Gatekeeper bu uygulamaların açılmasını engelleyebilir. Windows sürümü imzasızdır ve yalnızca Wine altında test edilmiştir. Yalnızca güvendiğiniz sürümleri çalıştırın.
 
 ![Orbit’in ekran düzenine ait XML kodu ve hemen yanında değişikliklerin canlı önizlemesi][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

@@ -17,6 +17,8 @@ Auch ohne Android SDK kannst du offline Java-, Kotlin- und XML-Dateien bearbeite
 
 [SHA256SUMS][checksums] · [Quellcode (ZIP)][source]
 
+Aktualisiere die öffentliche Vorschauversion 0.2.0 manuell über [GitHub Releases][releases]. Sie enthält weder [die Wiederverwendung von Build-Schritten mit BloodForge (#5)][pr5] noch [Live-Bildschirmspiegelung und Verbesserungen bei der Bereitstellung (#6)][pr6] oder [Verbesserungen an intelligenter Editorunterstützung, Vorschau, Terminal und Git (#7)][pr7]. Diese Änderungen sind für die nächste Version geplant, sofern sie erfolgreich getestet und zusammengeführt werden.
+
 **Vorabversionen.** Die [macOS-Apps][mac] haben eine Ad-hoc-Signatur und wurden von Apple nicht notarisiert. Gatekeeper kann sie blockieren. Die Windows-Version ist unsigniert und wurde nur unter Wine getestet. Öffne ausschließlich Versionen, denen du vertraust.
 
 ![XML-Layout von Orbit im Editor mit Live-Vorschau neben dem Quelltext][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

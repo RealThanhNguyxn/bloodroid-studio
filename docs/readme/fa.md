@@ -19,6 +19,8 @@
 
 [SHA256SUMS][checksums] · [کد منبع (ZIP)][source]
 
+نسخهٔ پیش‌نمایش عمومی 0.2.0 را به‌صورت دستی از طریق [GitHub Releases][releases] به‌روز کنید. این نسخه شامل [استفادهٔ مجدد از مراحل ساخت در BloodForge (#5)][pr5]، [نمایش زندهٔ صفحهٔ دستگاه و بهبود استقرار (#6)][pr6] یا [بهبود امکانات هوشمند ویرایشگر، پیش‌نمایش‌ها، پایانه و Git (#7)][pr7] نیست. این تغییرات برای انتشار بعدی در نظر گرفته شده‌اند، مشروط به موفقیت در آزمون‌ها و ادغام کد.
+
 **نسخه‌های پیش‌نمایش.** [برنامه‌های macOS][mac] امضای محلی (ad hoc) دارند و فرایند تأیید اپل (notarization) را طی نکرده‌اند. ممکن است Gatekeeper مانع اجرای آن‌ها شود. نسخهٔ Windows امضا ندارد و فقط در Wine آزمایش شده است. فقط نسخه‌هایی را باز کنید که به آن‌ها اعتماد دارید.
 
 ![ویرایش چیدمان XML برنامهٔ Orbit در کنار پیش‌نمایش زندهٔ آن][workspace]
@@ -115,3 +117,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7
