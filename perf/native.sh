@@ -28,7 +28,7 @@ if [ ! -f "$rt/lib.blood" ] || ! command -v llvm-link-18 >/dev/null ||
     "$seed" build "$2" --release --no-cache --build-dir "$tmp" -o "$tmp/program.ll"
 else
     # Share the runtime across all standalone programs. Publish only complete bitcode.
-    sha256sum "$seed" "$rt"/*.blood "$here/runtime.awk" "$here/ffi.awk" "$here/builtins.ll" > "$tmp/inputs"
+    sha256sum "$seed" "$rt"/*.blood "$here/runtime.awk" "$here/ffi.awk" "$here/locals.awk" "$here/builtins.ll" > "$tmp/inputs"
     key=$(sha256sum "$tmp/inputs" | cut -d' ' -f1)
     runtime="$dir/.runtime-$key.bc"
     if [ ! -f "$runtime" ]; then
@@ -46,7 +46,7 @@ else
     fi
 
     "$seed" build "$2" --no-cache --build-dir "$tmp" --emit llvm-ir -o "$tmp/raw.ll"
-    awk -f "$here/ffi.awk" "$tmp/raw.ll" > "$tmp/app.ll"
+    awk -f "$here/ffi.awk" "$tmp/raw.ll" | awk -f "$here/locals.awk" > "$tmp/app.ll"
     # Both modules define bootstrap stubs. Localize them before combining IR.
     opt-18 -strip-debug -passes='internalize,globaldce' -internalize-public-api-list=main \
         "$tmp/app.ll" -o "$tmp/app.bc"

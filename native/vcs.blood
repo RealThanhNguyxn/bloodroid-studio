@@ -2,6 +2,7 @@
 // argument, path, revision or executable. Selections refer to status rows.
 mod sys;
 mod json;
+mod mem;
 mod files;
 
 bridge "C" Scope {
