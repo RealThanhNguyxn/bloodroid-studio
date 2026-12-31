@@ -1,31 +1,4 @@
 // Cache records live outside the project. Never trust a digest supplied by a project.
-fn checksum() -> Vec<&str> {
-    if !sys.mac() { return apk.command("/usr/bin/sha256sum"); }
-    let mut args = apk.command("/usr/bin/shasum");
-    args.push("-a"); args.push("256");
-    args
-}
-
-fn digest(args: &Vec<&str>, data: &str) -> &str {
-    let result = sys.run(args, "", data, 30000, 8192);
-    if result.code != 0 || result.truncated || str_len(result.out) < 64 { return ""; }
-    // GNU sha256sum prefixes escaped filenames with a backslash.
-    if result.out.starts_with("\\") { return sys.slice(result.out, 1, 65); }
-    sys.slice(result.out, 0, 64)
-}
-
-fn hash(data: &str) -> &str {
-    let args = checksum();
-    digest(&args, data)
-}
-
-pub fn content(path: &str) -> &str {
-    if !sys.is_file(path) || sys.is_link(path) { return ""; }
-    let mut args = checksum();
-    args.push(path);
-    digest(&args, "")
-}
-
 fn optional(files: &mut Vec<&str>, path: &str) {
     if path.starts_with("/") && sys.is_file(path) { files.push(path); }
 }
@@ -72,7 +45,7 @@ pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
     let data = sys.env("BS_DATA");
     let root = sys.env("BS_PROJECT");
     if !data.starts_with("/") { return disabled(); }
-    let mut files = checksum();
+    let mut files = artifact_digest.checksum();
     let options = files.len();
     tools(&mut files, kotlin);
     apk.extend(&mut files, libs);
@@ -98,13 +71,13 @@ pub fn snapshot(inputs: &Vec<&str>, libs: &Vec<&str>, kotlin: bool) -> State {
         i += 1;
     }
     let folder = sys.join(data, "build-cache");
-    let key = hash(root);
+    let key = artifact_digest.hash(root);
     if str_len(key) == 0 || sys.is_link(folder) || !sys.mkdirs(folder) { return disabled(); }
     let file = sys.join(folder, str_concat(key, ".json"));
     let raw_record = sys.read(file, 8192);
     let record = if json.valid(raw_record) { raw_record } else { "" };
     let code = str_concat("direct-v2\n",sys.slice(list.out,0,cut));
-    let all = hash(str_concat("direct-v2\n",list.out));
+    let all = artifact_digest.hash(str_concat("direct-v2\n",list.out));
     State { file:file, record:record, all:all, code:code, dex:sys.join(root,"app/build/bloodroid.dex") }
 }
 
@@ -114,18 +87,18 @@ fn matches(value: &str, expected: &str) -> bool {
 
 pub fn reuse_apk(state: &State, output: &str) -> &str {
     if matches(state.all,json.get(state.record,"inputs")) &&
-       matches(content(output),json.get(state.record,"apk")) {
+       matches(artifact_digest.content(output),json.get(state.record,"apk")) {
         return apk.success("APK cache hit. Verified signed APK unchanged.",output,
-            json.get(state.record,"package"),json.get(state.record,"activity"));
+            json.get(state.record,"package"),json.get(state.record,"activity"),json.get(state.record,"apk"));
     }
     ""
 }
 
 pub fn dex_key(state: &State, generated: &Vec<&str>) -> &str {
     if str_len(state.code) == 0 || generated.len() != 1 { return ""; }
-    let resource_ids = content(generated[0]);
+    let resource_ids = artifact_digest.content(generated[0]);
     if str_len(resource_ids) == 0 { return ""; }
-    hash(str_concat(state.code,resource_ids))
+    artifact_digest.hash(str_concat(state.code,resource_ids))
 }
 
 pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
@@ -136,7 +109,7 @@ pub fn reuse_dex(state: &State, key: &str, work: &str) -> bool {
     let mut copy = apk.command("/bin/cp");
     copy.push(state.dex); copy.push(dest);
     if sys.run(&copy,work,"",5000,4096).code == 0 &&
-       matches(content(dest),json.get(state.record,"dex")) { return true; }
+       matches(artifact_digest.content(dest),json.get(state.record,"dex")) { return true; }
     sys.remove(dest);
     false
 }
@@ -146,7 +119,7 @@ pub fn save(state: &State, key: &str, work: &str, result: &str, signed_hash: &st
     let mut dex = "";
     let staged = sys.join(work,"classes.dex");
     if str_len(key) > 0 && !sys.is_file(sys.join(work,"classes2.dex")) {
-        dex = content(staged);
+        dex = artifact_digest.content(staged);
         if !sys.rename(staged,state.dex) { dex = ""; }
     }
     let mut record = String.new();
