@@ -10,9 +10,15 @@ if it disappears. Each device has its own Android app data.
   use a data cable. Verify the computer fingerprint before allowing debugging.
   Choose **Refresh devices**. If the device is offline, reconnect it. On Linux,
   check USB permissions if Studio reports “no permissions”.
-- **Wireless** — On Android 11 or later, connect both devices to a trusted
-  Wi-Fi network. Choose **Wireless debugging** in Studio. On the phone, open
-  **Developer options → Wireless debugging → Pair using pairing code**.
+- **Wireless with a QR code** — On Android 11 or later, connect both devices
+  to a trusted Wi-Fi network. Choose **Devices → Wireless debugging** in
+  Studio, confirm the trust prompt and choose **Show QR code**. On the phone,
+  open **Developer options → Wireless debugging → Pair device with QR code**
+  and scan it. ADB connects once pairing succeeds. Each code works for one
+  pairing and expires after two minutes. If the phone is not found, the
+  network may block discovery between devices. Use a pairing code instead.
+- **Wireless with a pairing code** — Choose **Pair** in the same dialog. On
+  the phone, open **Wireless debugging → Pair using pairing code**.
   Enter the private IPv4 address, pairing port and six-digit code. Confirm
   the trust prompt and choose **Pair**. Studio passes the code to ADB on stdin.
   If the device does not appear, choose **Connect** and enter the address and
