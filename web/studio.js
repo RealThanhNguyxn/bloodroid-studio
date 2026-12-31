@@ -144,6 +144,7 @@ async function reindex() {
       indexing(next.pending)
       if (!next.pending) return
       progress = true
+      if (next.pending.busy) await new Promise(done => setTimeout(done,500))
     }
   } catch (error) {
     if (id === scan) indexing()

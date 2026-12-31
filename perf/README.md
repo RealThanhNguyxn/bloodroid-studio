@@ -50,7 +50,7 @@ The 11 standalone Blood executables totaled 1,440,848 bytes. The 219,896-byte an
 FILES=100000 node perf/large.cjs build /path/to/scratch
 ```
 
-On the four-core VM described below a 100,000-file project (414 MB of sources) listed in 20 ms, indexed in 38 s over 410 steps with a 101 MiB worker peak, and was verified unchanged in 0.45 s with a 14 MiB peak.
+On the four-core VM described below a 100,000-file project (414 MB) listed in 30 ms and indexed in 37 s over 402 steps with a 104 MiB worker peak. A pass with nothing changed took 0.43 s with a 13 MiB peak, a pass after one edit 0.76 s with 31 MiB, and a search of every file 1.3 s with 39 MiB.
 
 ## Building and measuring the native engine
 

@@ -118,7 +118,8 @@ previous result. Send `"progress": true` to receive the progress alone.
 Studio repeats the request in the background and shows the progress in the
 status bar, so a project can be edited while it is indexed. A project of
 ordinary size completes in the first request. Two windows on one project
-share the store, and a lock keeps a single pass running.
+share the store, and a lock keeps a single pass running. The other window
+receives `"busy": true` in `pending` and asks again after a pause.
 
 A complete response holds at most 5,000 symbols and 2,000 diagnostics. When
 more exist it adds `"truncated": true` and the `total` counts. `index` with

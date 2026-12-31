@@ -154,6 +154,26 @@ test('the index persists across sessions and is private to each project', t => {
   assert.deepEqual(index().result, first.result)
 })
 
+test('a second window waits while another one holds the pass', { skip: !fs.existsSync('/usr/bin/flock') }, t => {
+  const { data, write, call, index } = project(t)
+  app(write, 1, 4)
+  index()
+  const store = join(data, 'index', fs.readdirSync(join(data, 'index'))[0])
+  const { spawn } = require('node:child_process')
+  // Hold the store lock the way a running pass does.
+  const holder = spawn('flock', ['-x', join(store, 'lock'), 'sleep', '5'], { stdio: 'ignore' })
+  t.after(() => holder.kill())
+  const started = Date.now()
+  let seen
+  while (Date.now() - started < 4000 && !seen) {
+    const result = call('analysis', 'index')
+    if (result.pending) seen = result
+  }
+  assert.equal(seen.pending.busy, true)
+  assert.equal(seen.symbols.length, 4, 'the last complete result is still served')
+  holder.kill()
+})
+
 test('without a data folder the index lives in the session', t => {
   const { base, write, call } = project(t)
   app(write, 1, 3)
