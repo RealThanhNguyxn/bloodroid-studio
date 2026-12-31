@@ -30,3 +30,20 @@ test('changing projects forgets build and deployment receipts', t => {
   call('open',{root})
   assert.ok(receipts.every(file=>!fs.existsSync(file)))
 })
+
+test('project token and Android navigation key are independent',t=>{
+  const {call,denied,write,tools,env}=session(t,true)
+  const events=path.join(tools,'events')
+  const adb=write('platform-tools/adb',`#!/bin/sh
+if [ "$1" = devices ]; then
+  printf 'List of devices attached\\nphone device\\n'
+else
+  echo "$@" >> "${events}"
+fi
+`,env.BS_DATA)
+  fs.chmodSync(adb,0o700)
+  const input={serial:'phone',action:'key',keyCode:'KEYCODE_DPAD_DOWN'}
+  assert.match(denied('screen',{...input,keyCode:'BAD'}),/Invalid Android key/)
+  call('screen',input)
+  assert.equal(fs.readFileSync(events,'utf8').trim(),'-s phone shell input keyevent KEYCODE_DPAD_DOWN')
+})

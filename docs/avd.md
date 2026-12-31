@@ -24,8 +24,8 @@ It uses its own ADB socket and never receives personal emulator commands.
 - Install Android Emulator and Platform Tools in your Android SDK. Create
   a device in Android Studio Device Manager if the list is empty.
 - Check the configured SDK and the standard per-user SDK. The macOS
-  default is `~/Library/Android/sdk`. The Windows default is
-  `%LOCALAPPDATA%/Android/Sdk`. Studio can find the emulator in a separate
+  default is `~/Library/Android/sdk`. The Linux default is
+  `~/Android/Sdk`. Studio can find the emulator in a separate
   SDK from the build tools, including via `ANDROID_HOME`, `ANDROID_SDK_ROOT`
   or an absolute PATH entry. Refresh after changes.
 - For offline devices, wait for Android to boot. If the console cannot
@@ -45,7 +45,7 @@ actions neither build the project nor need an existing APK.
 
 Run `node --test tests/p23-avd.test.cjs tests/native-device.test.cjs`
 after building the workers. Set `BS_BIN` for a separate build directory.
-The native fixtures run on a POSIX test host with Mac and Windows SDK
+The native fixtures run on a POSIX test host with Mac and Linux SDK
 layouts. The optional Chromium tests use the shared Playwright harness
-and simulate both desktop views. Physical Mac and Windows emulator boots
+and simulate both desktop views. Physical Mac and Linux emulator boots
 require a host with a configured SDK, image and virtualization support.

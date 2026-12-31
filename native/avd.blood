@@ -1,39 +1,28 @@
 // Personal SDK emulators use the user's normal ADB inventory. The isolated
 // Linux guest and wireless transports never pass the console serial check.
-pub fn absolute(path: &str) -> bool {
-    if path.starts_with("/") { return true; }
-    let b = path.as_bytes();
-    if b.len() < 3 || b[1] != 58 || (b[2] != 47 && b[2] != 92) { return false; }
-    sys.env("BS_OS") == "windows" && ((b[0] >= 65 && b[0] <= 90) || (b[0] >= 97 && b[0] <= 122))
-}
-
 pub fn executable() -> &str {
     let configured = sys.env("BS_EMULATOR");
-    if absolute(configured) {
+    if configured.starts_with("/") {
         let app = sys.which(configured);
         if !app.is_empty() { return app; }
     }
     let os = sys.env("BS_OS");
-    let name = if os == "windows" { "emulator.exe" } else { "emulator" };
     // The SDK with an emulator can differ from the SDK used to build.
     let mut roots: Vec<&str> = Vec.new();
     roots.push(sys.env("ANDROID_HOME"));
     roots.push(sys.env("ANDROID_SDK_ROOT"));
     let home = sys.env("HOME");
-    if os == "windows" {
-        roots.push(sys.join(sys.env("LOCALAPPDATA"),"Android/Sdk"));
-        roots.push(sys.join(sys.env("USERPROFILE"),"AppData/Local/Android/Sdk"));
-    } else if os == "mac" || sys.mac() {
+    if os == "mac" || sys.mac() {
         roots.push(sys.join(home,"Library/Android/sdk"));
     }
     roots.push(sys.join(home,"Android/Sdk"));
     for i in 0..roots.len() {
-        if absolute(roots[i]) {
-            let app = sys.which(sys.join(sys.join(roots[i],"emulator"),name));
+        if roots[i].starts_with("/") {
+            let app = sys.which(sys.join(sys.join(roots[i],"emulator"),"emulator"));
             if !app.is_empty() { return app; }
         }
     }
-    sys.which(name)
+    sys.which("emulator")
 }
 
 pub fn console(serial: &str) -> bool {

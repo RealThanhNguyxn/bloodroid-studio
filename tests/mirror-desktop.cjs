@@ -9,10 +9,73 @@ const {setTimeout:delay} = require('node:timers/promises')
 const {app:root, fixture} = require('./session.cjs')
 const {measure} = require('./mirror-desktop-metrics.cjs')
 
-const guest = process.env.BS_MIRROR_GUEST_PROJECT
 const shots = process.env.BS_SCREENSHOTS
 let cleanup
 const f = fixture({after(fn) { cleanup = fn }})
+// This opt-in path creates only a disposable scaffold. It never edits the
+// caller's BS_MIRROR_GUEST_PROJECT or deploys to a physical ADB serial.
+const deployGuest = process.env.BS_TEST_GUEST_APPLY === '1'
+const appId = 'org.example.studiocheck'
+function createGuestProject() {
+  const {execFileSync} = require('node:child_process')
+  const result = JSON.parse(execFileSync(path.join(root,'build/builder'),['create'],{
+    env:{...f.env,BS_APP:root},input:JSON.stringify({language:'java',name:'Orbit',root:f.project,package:appId})
+  }))
+  assert.ok(result.ok,result.error)
+  return f.project
+}
+async function verifyDeployment() {
+  const {execFileSync} = require('node:child_process')
+  const adb = (...args) => execFileSync(process.env.BS_ADB || 'adb',['-s','127.0.0.1:15555','shell',...args],{
+    cwd:path.join(process.env.XDG_DATA_HOME,'bloodroid-studio/guest'),
+    env:{...process.env,ADB_SERVER_SOCKET:'localfilesystem:./guest-adb.sock'},
+    timeout:30000,encoding:'utf8'
+  }).trim()
+  const pid = () => adb('pidof',appId)
+  const installed = () => {
+    const base = adb('pm','path',appId).match(/^package:(\/data\/app\/[\w./+=-]+\/base\.apk)$/)
+    assert.ok(base,'missing guest APK')
+    const hash = adb('sha256sum',base[1]).split(' ')[0]
+    assert.match(hash,/^[0-9a-f]{64}$/)
+    return hash
+  }
+  async function execute(action) {
+    assert.equal(await js("document.querySelector('#device').value"),'@studio')
+    await click('[data-action='+action+']')
+    if (action==='run') {
+      await until('trust dialog',()=>js("document.querySelector('#dialog').open"))
+      await click('#submit')
+    }
+    await until('deploy finished',()=>js("!document.body.classList.contains('busy') && !document.querySelector('#dialog').open"),540000)
+    const log = await js("document.querySelector('#output').innerText")
+    console.log(action,log)
+    assert.equal(await js("document.querySelector('#status').textContent"),action+' completed')
+    return log
+  }
+  await execute('run')
+  const original = installed(), first = pid()
+  assert.match(first,/^\d+$/)
+  assert.match(await execute('apply'),/Left the running app untouched/)
+  assert.equal(pid(),first)
+  const strings = 'app/src/main/res/values/strings.xml'
+  const caption = f.read(strings)
+  assert.match(caption,/One task at a time\./)
+  f.write(strings,caption.replace('One task at a time.','Time to focus.'))
+  assert.match(await execute('apply'),/Apply requires installation and app relaunch/)
+  assert.notEqual(installed(),original)
+  assert.notEqual(pid(),first)
+  await click('[data-tool=Profiler]')
+  await until('live profiler',()=>js("document.querySelector('.prof-status')?.textContent.startsWith('Live')"),30000)
+  await delay(6500)
+  const metrics = await js("document.querySelector('#output').innerText")
+  console.log('Guest profiler',metrics)
+  assert.match(metrics,/MiB/)
+  assert.match(metrics,/%/)
+  await shot('guest-profiler')
+  await click('[data-tool=Devices]')
+}
+
+const guest = deployGuest ? createGuestProject() : process.env.BS_MIRROR_GUEST_PROJECT
 app.setPath('userData', f.dir)
 app.getAppPath = () => root
 if (!guest) {
@@ -76,6 +139,7 @@ async function gesture(start, end = start) {
 
 async function guestScreen() {
   await select('@studio')
+  if (deployGuest) await verifyDeployment()
   const mode = await view()
   await click('[data-tool=Devices]')
   await delay(800)
@@ -121,7 +185,7 @@ app.on('quit', () => {
   if (!passed) return process.exit(1)
   console.log('Desktop mirror checks passed')
 })
-setTimeout(() => fail(Error('Mirror desktop timeout')), 75000)
+setTimeout(() => fail(Error('Mirror desktop timeout')), deployGuest ? 1800000 : 75000)
 
 async function fixtureScreen() {
   const size = {width:144,height:256}

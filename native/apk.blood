@@ -152,7 +152,12 @@ pub fn resources(src: &str, work: &str, id: &str) -> &str {
     step(&args, work)
 }
 
-pub fn compile(work: &str, sources: &Vec<&str>, kt: &Vec<&str>, libs: &mut Vec<&str>) -> &str {
+pub fn timing(log: &mut String, label: &str, start: i64) {
+    let ms = (sys.now_ms() - start) as i32;
+    log.push_str(json.cat(label, " · ", str_concat(int_to_string(ms), " ms\n")));
+}
+
+pub fn compile(work: &str, sources: &Vec<&str>, kt: &Vec<&str>, libs: &mut Vec<&str>, log: &mut String) -> &str {
     if !sys.mkdirs(sys.join(work, "classes")) { return "Cannot create classes directory"; }
     let mut classpath = "classes";
     let mut i: usize = 0;
@@ -168,7 +173,9 @@ pub fn compile(work: &str, sources: &Vec<&str>, kt: &Vec<&str>, libs: &mut Vec<&
         kotlin.push("-d"); kotlin.push("classes");
         extend(&mut kotlin, kt);
         extend(&mut kotlin, sources);
+        let start = sys.now_ms();
         let err = step(&kotlin, work);
+        timing(log, "Kotlin", start);
         if str_len(err) > 0 { return err; }
     }
     let mut javac = command("javac");
@@ -179,7 +186,10 @@ pub fn compile(work: &str, sources: &Vec<&str>, kt: &Vec<&str>, libs: &mut Vec<&
     javac.push("-classpath"); javac.push(classpath);
     javac.push("-d"); javac.push("classes");
     extend(&mut javac, sources);
-    step(&javac, work)
+    let start = sys.now_ms();
+    let err = step(&javac, work);
+    timing(log, "Java", start);
+    err
 }
 
 pub fn dex(work: &str, libs: &mut Vec<&str>) -> &str {
@@ -204,7 +214,8 @@ pub fn dex(work: &str, libs: &mut Vec<&str>) -> &str {
     step(&args, work)
 }
 
-pub fn pack(work: &str) -> &str {
+pub fn pack(work: &str, log: &mut String) -> &str {
+    let start = sys.now_ms();
     let mut add = command(tool("aapt"));
     add.push("add"); add.push("unsigned.apk"); add.push("classes.dex");
     let mut i = 2;
@@ -219,13 +230,17 @@ pub fn pack(work: &str) -> &str {
     let mut align = command(tool("zipalign"));
     align.push("4"); align.push("unsigned.apk"); align.push("aligned.apk");
     let failure = step(&align, work);
+    timing(log, "Package and align", start);
     if str_len(failure) > 0 { return failure; }
+    let signing = sys.now_ms();
     let mut sign = signer("sign");
     sign.push("--ks"); sign.push(key_path());
     sign.push("--ks-key-alias"); sign.push("androiddebugkey");
     sign.push("--ks-pass"); sign.push("pass:android");
     sign.push("--out"); sign.push("signed.apk"); sign.push("aligned.apk");
-    step(&sign, work)
+    let signed = step(&sign, work);
+    timing(log, "Sign", signing);
+    signed
 }
 
 pub fn between(text: &str, prefix: &str, end: &str) -> &str {

@@ -5,6 +5,9 @@ Click or tap the picture, drag to swipe, or hold for at least half a second
 for a long press. Studio sends a single gesture on release. Swipe and hold
 durations are limited to five seconds. **Back**, **Home** and **Wake** use the
 same selected device. An orientation change cancels a gesture in progress.
+After clicking the screen, use the arrow keys, Enter, Backspace, Space or
+Escape for Android navigation. Input is sent in order. Closing or hiding
+the screen cancels queued gestures and keys.
 
 - **Live** appears after the first decoded H.264 picture reaches the canvas.
   An idle Android display can stop sending pictures while remaining connected.

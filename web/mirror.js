@@ -114,7 +114,8 @@ export function openMirror({$, api, warn, serial, key}) {
   image.after(canvas, notice)
   const lifetime = new AbortController()
   const options = {signal:lifetime.signal}
-  let run, size, pointer, refresh
+  let run, size, pointer, refresh, sending = false
+  const inputs = []
 
   function status(text, message = '') {
     mode.textContent = text
@@ -138,6 +139,7 @@ export function openMirror({$, api, warn, serial, key}) {
     show(canvas, width, height)
   }
   function reset() {
+    inputs.length = 0
     run?.abort()
     run = size = pointer = refresh = null
     canvas.hidden = image.hidden = true
@@ -190,13 +192,26 @@ export function openMirror({$, api, warn, serial, key}) {
     })
   }
   async function input(action, point) {
-    const active = run
-    if (!active) return
+    if (!run) return
+    if (inputs.length >= 16) return warn('Device input is busy. Wait a moment and retry.')
+    inputs.push({active:run,action,...point})
+    if (sending) return
+    sending = true
     try {
-      await api('screen',{serial,action,...point})
-      if (!active.signal.aborted) refresh?.()
-    } catch (error) {
-      if (!active.signal.aborted) warn(error)
+      while (inputs.length) {
+        const {active,...event} = inputs.shift()
+        try {
+          await api('screen',{serial,...event})
+          if (!active.signal.aborted && !inputs.length) refresh?.()
+        } catch (error) {
+          if (!active.signal.aborted) {
+            inputs.length = 0
+            warn(error)
+          }
+        }
+      }
+    } finally {
+      sending = false
     }
   }
 
@@ -207,8 +222,19 @@ export function openMirror({$, api, warn, serial, key}) {
             y:pixel(event.clientY-rect.top,rect.height,size.height)}
   }
   for (const element of [canvas,image]) {
+    element.tabIndex = 0
+    element.title = 'Click to control · Arrow keys, Enter, Backspace, Space and Escape'
+    element.addEventListener('keydown', event => {
+      if (event.altKey || event.metaKey || event.ctrlKey || event.isComposing || size?.element !== element) return
+      const code = {ArrowLeft:'DPAD_LEFT', ArrowRight:'DPAD_RIGHT', ArrowUp:'DPAD_UP',
+        ArrowDown:'DPAD_DOWN', Enter:'ENTER', Backspace:'DEL', ' ':'SPACE', Escape:'BACK'}[event.key]
+      if (!code) return
+      event.preventDefault()
+      if (!event.repeat || !inputs.length) input('key',{keyCode:'KEYCODE_'+code})
+    }, options)
     element.addEventListener('pointerdown', event => {
       if (!event.isPrimary || event.button !== 0 || pointer || element !== size?.element) return
+      element.focus({preventScroll:true})
       element.setPointerCapture(event.pointerId)
       pointer = {id:event.pointerId, start:position(event), time:event.timeStamp,
         x:event.clientX, y:event.clientY}

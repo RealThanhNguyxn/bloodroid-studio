@@ -53,6 +53,7 @@ async function launch(page) {
     }
     async function api(op,args) {
       log.calls.push({op,...args})
+      if (window.block) await new Promise(resolve => { window.release = resolve })
       if (window.offline) throw Error('Device offline')
       return {image}
     }
@@ -189,5 +190,21 @@ browserSuite('Device mirror', browserTest => {
     assert.deepEqual(await page.evaluate(() => log.stops),[1,2,3])
     assert.deepEqual(await page.evaluate(() => log.calls),[{op:'screen',serial:'phone',action:'home'}])
     assert.equal(await page.isVisible('#screen'),false)
+  })
+
+  browserTest('rapid focused keys stay ordered and closing drops unsent inputs', async page => {
+    await launch(page)
+    await page.evaluate(()=>{ packet(true,1) })
+    await page.evaluate(()=>{ emit(1); window.block = true })
+    await page.focus('#mirrorVideo')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Control+s')
+    assert.equal(await page.evaluate(()=>log.calls.length),1)
+    await page.evaluate(()=>release())
+    await page.waitForFunction(()=>log.calls.length===2)
+    await page.keyboard.press('Escape')
+    await page.evaluate(()=>{ session.close(); release() })
+    assert.deepEqual(await page.evaluate(()=>log.calls.map(c=>c.keyCode)),['KEYCODE_DPAD_DOWN','KEYCODE_ENTER'])
   })
 })

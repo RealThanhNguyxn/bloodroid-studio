@@ -108,7 +108,7 @@ fn screen(req: &str) -> &str {
     let x2 = json.field(req, "x2");
     let y2 = json.field(req, "y2");
     let duration = json.field(req, "duration");
-    let key = text(req,"key");
+    let key = text(req,"keyCode");
     if action == "tap" || action == "swipe" {
         if action == "swipe" && (!device_text.number(x2,32767,true) ||
            !device_text.number(y2,32767,true) || !device_text.number(duration,5000,false)) {

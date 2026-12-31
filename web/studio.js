@@ -599,9 +599,9 @@ function stopDebugPolling() {
 }
 function debug(command,delay=70) {
   stopDebugPolling()
-  const epoch = debugEpoch, projectGeneration = generation
+  const epoch = debugEpoch, projectKey = project.key
   const next = debugQueue.then(async () => {
-    if (generation !== projectGeneration || (epoch !== debugEpoch && !command)) return
+    if (project.key !== projectKey || (epoch !== debugEpoch && !command)) return
     const result = await api('debug',{command})
     if (epoch !== debugEpoch) return
     logs.Debug = result.log

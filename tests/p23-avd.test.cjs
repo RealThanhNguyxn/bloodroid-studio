@@ -12,12 +12,12 @@ function setup(t, platform) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'AVD test '))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
   const env = {BS_SESSION:root, BS_DATA:root, BS_OS:platform, PATH:root, HOME:root,
-    LOCALAPPDATA:path.join(root,'App Data','Local'), BS_ADB:path.join(root,'tools','adb'),
+    BS_ADB:path.join(root,'tools','adb'),
     DEVICES:'phone device\nemulator-5554 device model:AVD\n127.0.0.1:15555 device',
     CURRENT:'Phone_35', BOOT:'1', LIST:'Phone_35\r\n-invalid\nINFO | skip\nTablet-2.0',
     RECORD:path.join(root,'commands')}
   const emulator = platform === 'mac' ? path.join(root,'Library/Android/sdk/emulator/emulator')
-    : path.join(env.LOCALAPPDATA,'Android/Sdk/emulator/emulator.exe')
+    : path.join(root,'Android/Sdk/emulator/emulator')
   const install = (name,body)=>{
     fs.mkdirSync(path.dirname(name),{recursive:true})
     fs.writeFileSync(name,'#!'+process.execPath+'\n'+
@@ -50,7 +50,7 @@ function setup(t, platform) {
   return {env,emulator,call,events}
 }
 
-for (const platform of ['mac','windows']) {
+for (const platform of ['mac','linux']) {
   test(platform+' discovers a separate SDK and launches only listed AVDs',t=>{
     const {call,events,emulator,env} = setup(t,platform)
     const inv = call()
