@@ -1,18 +1,21 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
+async function invoke(name, ...args) {
+  const result = await ipcRenderer.invoke('bloodroid:' + name, ...args)
+  if (result?.error) throw new Error(result.error)
+  return result
+}
+
 contextBridge.exposeInMainWorld('bloodroid', {
-  mirrorStart: args => ipcRenderer.invoke('bloodroid:mirror-start', args),
-  async mirrorRead(id) {
-    const packet = await ipcRenderer.invoke('bloodroid:mirror-read', id)
-    if (packet.error) throw new Error(packet.error)
-    return packet
-  },
-  mirrorStop: id => ipcRenderer.invoke('bloodroid:mirror-stop', id),
   platform: process.platform,
-  async request(op, args = {}) {
-    const result = await ipcRenderer.invoke('bloodroid:request', op, args)
-    if (result.error) throw new Error(result.error)
-    return result
-  },
+  mirrorStart: args => invoke('mirror-start', args),
+  mirrorRead: id => invoke('mirror-read', id),
+  mirrorStop: id => invoke('mirror-stop', id),
+  terminalStart: args => invoke('terminal-start', args),
+  terminalRead: id => invoke('terminal-read', id),
+  terminalWrite: (id, text) => invoke('terminal-write', id, text),
+  terminalResize: (id, cols, rows) => invoke('terminal-resize', id, cols, rows),
+  terminalStop: id => invoke('terminal-stop', id),
+  request: (op, args = {}) => invoke('request', op, args),
   chooseDirectory: () => ipcRenderer.invoke('bloodroid:choose-directory')
 })

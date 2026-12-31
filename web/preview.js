@@ -100,11 +100,24 @@ const css = `
 .br-preview .bp-unknown {
   background:#8796ac1c; border:1px dashed #8796ac; padding:6px; color:#697589;
 }
+.br-preview .bp-composition { width:100%; height:100%; color:#1c1b1f }
+.br-preview .bp-compose {
+  max-width:100%; width:fit-content; height:fit-content; color:inherit; text-transform:none;
+}
+.br-preview .bp-compose.bp-button { color:white }
+.br-preview .bp-caption {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  font-size:11px; padding:4px 6px; opacity:.88;
+}
+.br-preview .bp-caption select {
+  color:var(--ink, CanvasText); background:var(--surface, Canvas); font:inherit; max-width:55%;
+  min-width:0; border:1px solid var(--border,#9996); border-radius:5px; padding:2px 4px;
+}
 .br-preview .bp-tools {
   display:flex; justify-content:center; align-items:center; gap:6px; padding:4px 6px 8px;
 }
 .br-preview .bp-tools > * {
-  box-sizing:border-box; font:inherit; cursor:pointer; color:inherit; border-radius:6px;
+  box-sizing:border-box; font:inherit; cursor:pointer; color:var(--ink, CanvasText); border-radius:6px;
   background:var(--surface, Canvas); border:1px solid var(--border,#9996);
   height:26px; padding:2px 7px; min-width:0;
 }
@@ -156,11 +169,12 @@ function color(value) {
 function resolve(value, context) {
   // A single oversized string or alias must not multiply across hundreds of views.
   for (let i = 0; i < 12 && /^[@?]/.test(value); i++) {
-    if (/^@(?:\+?id|style)\//.test(value)) break;
+    if (/^@(?:\+?id|style|layout)\//.test(value)) break;
     if (value === '@null') return '#00000000';
-    const next = context.resources[value] ?? system[value];
+    const next = context.resources[value] ?? system[value] ??
+      (value.startsWith('?') ? context.theme?.[value.replace(/^\?(?:android:)?(?:attr\/)?/, '')] : null);
     if (next == null) {
-      if (!value.startsWith('@{')) context.notes.add('Unresolved ' + value.slice(0, 64));
+      context.notes.add(/^@=?\{/.test(value) ? 'Data binding expressions need tools samples' : 'Unresolved ' + value.slice(0, 64));
       break;
     }
     if (typeof next === 'object' || (value.startsWith('@drawable/') && String(next).trimStart().startsWith('<'))) break;
@@ -204,9 +218,48 @@ function attributes(xml, context) {
       continue;
     }
     const target = attr.prefix === 'tools' ? tools : attrs;
-    target[attr.localName] = resolve(attr.value, context);
+    target[attr.localName] = attr.value;
   }
-  return Object.assign(readStyle(attrs.textAppearance, context), attrs, tools);
+  Object.assign(attrs, tools);
+  for (const key of Object.keys(attrs)) attrs[key] = resolve(attrs[key], context);
+  return Object.assign(readStyle(attrs.textAppearance, context), attrs);
+}
+
+// Expand local layout references while iterating the actual parent's children.
+// A merge contributes its children directly, so its IDs and weights still work.
+function* children(xml, context, depth) {
+  for (const child of xml.children) {
+    if (child.localName !== 'include') {
+      yield build(child, context, depth);
+      continue;
+    }
+    if (++context.includes > 500) throw Error('Too many includes to preview.');
+    const attrs = attributes(child, context);
+    const key = attrs.layout || '';
+    const source = context.resources[key];
+    const stack = context.stack;
+    let layout = context.layouts.get(key);
+    if (!key.startsWith('@layout/') || typeof source !== 'string') {
+      context.notes.add('Missing layout ' + key.slice(0, 64));
+    } else if (stack.has(key) || stack.size >= 12) {
+      context.notes.add('Recursive layout ' + key.slice(0, 64));
+    } else {
+      if (!layout && (context.layoutBytes += source.length) <= 262144) {
+        try {
+          layout = layoutRoot(source);
+          context.layouts.set(key, layout);
+        } catch (error) { context.notes.add(key.slice(0, 64) + ' · ' + error.message); }
+      }
+      if (layout) {
+        stack.add(key);
+        if (layout.localName === 'merge') yield* children(layout, context, depth);
+        else yield build(layout, context, depth, attrs);
+        stack.delete(key);
+        continue;
+      }
+    }
+    yield build(child, context, depth);
+  }
 }
 
 // Decode color and geometry only. Never assign a project URL or raw CSS.
@@ -333,8 +386,16 @@ function positionAxis(group, vertical, context) {
     let length = vertical ? node.offsetHeight : node.offsetWidth;
     let low = anchor(a, 0), high = anchor(a, 1);
     const min = (low ?? start) + m[first], max = (high ?? end) - m[last];
-    const stretch = constraint && /^0(?:dp|dip|px)?$/.test(value) && low != null && high != null;
-    if (stretch || value === 'match_parent' || value === 'fill_parent') length = Math.max(0, max - min);
+    const match = constraint && /^0(?:dp|dip|px)?$/.test(value);
+    const percent = a['layout_constraint' + (vertical ? 'Height' : 'Width') + '_percent'];
+    const ratio = /^(?:[WH],)?(\d+(?:\.\d+)?)(?::(\d+(?:\.\d+)?))?$/.exec(a.layout_constraintDimensionRatio);
+    const factor = ratio && Number(ratio[1]) / Number(ratio[2] ?? 1);
+    if (match && percent != null) length = (end - start) * clamp(percent);
+    else if (match && factor > 0 && Number.isFinite(factor) && (vertical || dim(a.layout_height) > 0)) {
+      length = clamp(vertical ? node.offsetWidth / factor : node.offsetHeight * factor, 4096);
+    } else if ((match && low != null && high != null) || value === 'match_parent' || value === 'fill_parent') length = Math.max(0, max - min);
+    else if (match && node.dataset.view !== 'Guideline') context.notes.add('Incomplete match constraint');
+    if (a.visibility === 'gone') length = 0;
     const bias = clamp(a['layout_constraint' + axis + '_bias'] ?? 0.5);
     let offset = min;
     if (high != null) offset = low == null ? max - length : min + (max - min - length) * bias;
@@ -370,8 +431,7 @@ function anchoredGroup(xml, view, a, context, depth) {
   };
   (context.groups[depth] ??= []).push(group);
   if (view.style.width === 'fit-content') view.style.width = '100%';
-  for (const child of xml.children) {
-    const entry = build(child, context, depth + 1);
+  for (const entry of children(xml, context, depth + 1)) {
     entry.view.style.position = 'absolute';
     entry.view.style.margin = '0';
     group.children.push(entry);
@@ -496,10 +556,20 @@ function widget(view, type, a, context) {
   if (vertical) s.alignItems = vertical;
 }
 
-function build(xml, context, depth = 0) {
+function build(xml, context, depth = 0, include) {
   if (++context.count > 500 || depth > 40) throw Error('Too many views or levels to preview.');
   const type = xml.localName.split('.').pop().replace(/^(AppCompat|Material)(?=[A-Z])/, '');
+  const inherited = context.theme;
+  for (const attr of xml.attributes) {
+    if (attr.localName === 'theme') context.theme = Object.assign(Object.create(null), inherited, readStyle(attr.value, context));
+  }
   const a = attributes(xml, context);
+  if (include) {
+    for (const key of Object.keys(include)) {
+      if (key === 'id' || key === 'visibility' ||
+          (include.layout_width && include.layout_height && key.startsWith('layout_'))) a[key] = include[key];
+    }
+  }
   const view = element('div', 'bp-view');
   const s = view.style;
   const m = edges(a, 'layout_margin');
@@ -542,8 +612,7 @@ function build(xml, context, depth = 0) {
       s.justifyContent = alignment(a.gravity, !vertical) || 'start';
       s.alignItems = alignment(a.gravity, vertical) || 'start';
     }
-    for (const child of xml.children) {
-      const {view: node, a: attrs} = build(child, context, depth + 1);
+    for (const {view: node, a: attrs} of children(xml, context, depth + 1)) {
       if (frame) {
         node.style.justifySelf = alignment(attrs.layout_gravity, false) || 'start';
         node.style.alignSelf = alignment(attrs.layout_gravity, true) || 'start';
@@ -556,6 +625,7 @@ function build(xml, context, depth = 0) {
   } else {
     widget(view, type, a, context);
   }
+  context.theme = inherited;
   return {view, a, m};
 }
 
@@ -586,7 +656,261 @@ function phoneControls(state, update) {
   return tools;
 }
 
+function layoutRoot(xml) {
+  let layout = parse(xml);
+  if (layout.localName === 'layout') layout = [...layout.children].find(node => node.localName !== 'data');
+  if (!layout) throw Error('Add a root view to the layout.');
+  if (['resources', 'manifest', 'shape', 'selector', 'vector', 'menu'].includes(layout.localName)) {
+    throw Error('Open a layout XML file from res/layout to preview it.');
+  }
+  return layout;
+}
+
+// The native worker supplies a bounded tree of static calls. Treat all values,
+// including Kotlin literals and resource values, as untrusted display data.
+const palette = new Map(Object.entries({
+  'Color.Black':'#000000', 'Color.White':'#ffffff', 'Color.Red':'#ff0000',
+  'Color.Green':'#00ff00', 'Color.Blue':'#0000ff', 'Color.Yellow':'#ffff00',
+  'Color.Magenta':'#ff00ff', 'Color.Cyan':'#00ffff', 'Color.Transparent':'#00000000',
+  'Color.Gray':'#888888', 'Color.DarkGray':'#444444', 'Color.LightGray':'#cccccc',
+  'colorScheme.primary':'#6750a4', 'colorScheme.onPrimary':'#ffffff',
+  'colorScheme.surface':'#fffbfe', 'colorScheme.onSurface':'#1c1b1f',
+  'colorScheme.background':'#fffbfe', 'colorScheme.primaryContainer':'#eaddff',
+  'colorScheme.onBackground':'#1c1b1f', 'colorScheme.secondary':'#625b71',
+}));
+const typeScale = new Map(Object.entries({
+  displayLarge:57, displayMedium:45, displaySmall:36, headlineLarge:32,
+  headlineMedium:28, headlineSmall:24, titleLarge:22, titleMedium:16,
+  titleSmall:14, bodyLarge:16, bodyMedium:14, bodySmall:12, labelLarge:14,
+  labelMedium:12, labelSmall:11,
+}));
+
+function composeColor(value, context) {
+  if (!value) return '';
+  const result = color(palette.get(value) ?? resolve(value, context));
+  if (!result) context.notes.add('Unresolved Compose color');
+  return result;
+}
+
+function composeAlignment(value, vertical) {
+  if (!value) return '';
+  const name = value.split('.').pop();
+  if (vertical) {
+    if (name.startsWith('Top')) return 'start';
+    if (name.startsWith('Bottom')) return 'end';
+    if (name.startsWith('Center')) return 'center';
+  } else {
+    if (name.endsWith('Start')) return 'start';
+    if (name.endsWith('End')) return 'end';
+    if (name.endsWith('Center') || name === 'CenterHorizontally') return 'center';
+  }
+  return '';
+}
+
+function modifiers(view, mods, context, parent) {
+  const s = view.style;
+  const inset = [0,0,0,0], margin = [0,0,0,0];
+  const length = value => px(clamp(dim(resolve(value ?? '', context)),4096));
+  let painted = false;
+  for (const {name, args:a} of mods ?? []) {
+    const value = a[0];
+    if (Object.values(a).includes(null)) context.notes.add('Dynamic modifier values unavailable');
+    switch (name) {
+      case 'fillMaxWidth':
+      case 'fillMaxHeight':
+      case 'fillMaxSize': {
+        const fraction = clamp(parseFloat(a.fraction ?? value ?? '1')) * 100 + '%';
+        if (name !== 'fillMaxHeight') s.width = fraction;
+        if (name !== 'fillMaxWidth') s.height = fraction;
+        break;
+      }
+      case 'width': s.width = length(a.width ?? value); break;
+      case 'height': s.height = length(a.height ?? value); break;
+      case 'size':
+        s.width = length(a.width ?? a.size ?? value);
+        s.height = length(a.height ?? a.size ?? a[1] ?? value);
+        break;
+      case 'padding': {
+        const box = painted || view.classList.contains('bp-container') ? inset : margin;
+        const all = a.all ?? value;
+        const hor = a.horizontal ?? all, ver = a.vertical ?? a[1] ?? all;
+        const sides = [a.top ?? ver, a.end ?? hor, a.bottom ?? ver, a.start ?? hor];
+        sides.forEach((v,i) => { box[i] += Math.max(0,dim(resolve(v ?? '',context))); });
+        break;
+      }
+      case 'background':
+        s.backgroundColor = composeColor(a.color ?? value,context);
+        if (a.shape || a[1]) s.borderRadius = length(a.shape ?? a[1]);
+        painted = true;
+        break;
+      case 'clip': s.borderRadius = length(a.shape ?? value); break;
+      case 'weight':
+        s.flexGrow = clamp(parseFloat(a.weight ?? value),1000);
+        s.flexBasis = '0px';
+        break;
+      case 'alpha': s.opacity = clamp(parseFloat(a.alpha ?? value)); break;
+      case 'align': {
+        const align = a.alignment ?? value;
+        s.alignSelf = composeAlignment(align,parent !== 'Column') || 'auto';
+        if (parent === 'Box') s.justifySelf = composeAlignment(align,false);
+        break;
+      }
+      case 'verticalScroll': s.overflowY = 'auto'; break;
+      case 'horizontalScroll': s.overflowX = 'auto'; break;
+      case 'wrapContentWidth': s.width = 'fit-content'; break;
+      case 'wrapContentHeight': s.height = 'fit-content'; break;
+      case 'clickable':
+      case 'testTag':
+        break;
+      default: context.notes.add('Unsupported modifier · ' + name.slice(0,50));
+    }
+  }
+  if (inset.some(Boolean)) s.padding = inset.map(px).join(' ');
+  if (margin.some(Boolean)) {
+    s.margin = margin.map(px).join(' ');
+    if (s.width.endsWith('%')) s.width = `calc(${s.width} - ${margin[1]+margin[3]}px)`;
+    if (s.height.endsWith('%')) s.height = `calc(${s.height} - ${margin[0]+margin[2]}px)`;
+  }
+}
+
+function composeNode(call, context, parent, depth) {
+  if (++context.count > 500 || depth > 32) throw Error('Too many Compose views to preview.');
+  const {name, args:a = {}, children = []} = call;
+  const view = element('div','bp-view bp-compose');
+  const s = view.style;
+  view.dataset.view = name;
+  const label = value => {
+    if (value == null) {
+      context.notes.add('Dynamic text needs a literal preview value');
+      return '…';
+    }
+    return value.startsWith('@string/') ? resolve(value,context) : value;
+  };
+  const group = (vertical, arrangement, align) => {
+    view.classList.add('bp-container');
+    s.flexDirection = vertical ? 'column' : 'row';
+    s.alignItems = composeAlignment(align,!vertical) || 'start';
+    if (arrangement?.endsWith('dp')) s.gap = px(dim(arrangement));
+    else s.justifyContent = composeAlignment(arrangement,vertical) ||
+      new Map([['Arrangement.SpaceBetween','space-between'],['Arrangement.SpaceEvenly','space-evenly'],
+        ['Arrangement.SpaceAround','space-around']]).get(arrangement) || 'start';
+  };
+  let renderChildren = true;
+  if (call.expanded || name === 'MaterialTheme' || name === 'item') {
+    // A same-file composable does not itself introduce a layout node.
+    s.display = 'contents';
+  } else switch (name) {
+    case 'Column':
+    case 'LazyColumn':
+    case 'Row':
+    case 'LazyRow': {
+      const vertical = name.endsWith('Column');
+      group(vertical,vertical ? a.verticalArrangement : a.horizontalArrangement,
+        vertical ? a.horizontalAlignment : a.verticalAlignment);
+      if (name.startsWith('Lazy')) {
+        s[vertical ? 'overflowY' : 'overflowX'] = 'auto';
+        context.notes.add('Only static list items shown');
+      }
+      break;
+    }
+    case 'Box':
+    case 'Surface':
+      view.classList.add('bp-container','bp-frame');
+      s.alignItems = composeAlignment(a.contentAlignment,true) || 'start';
+      s.justifyItems = composeAlignment(a.contentAlignment,false) || 'start';
+      if (a.color) s.backgroundColor = composeColor(a.color,context);
+      if (a.shape) s.borderRadius = px(dim(a.shape));
+      break;
+    case 'Card':
+    case 'ElevatedCard':
+    case 'OutlinedCard':
+      group(true);
+      view.classList.add('bp-card');
+      s.backgroundColor = '#f3edf7';
+      if (name === 'OutlinedCard') s.border = '1px solid #79747e';
+      if (a.shape) s.borderRadius = px(dim(a.shape));
+      break;
+    case 'Spacer': break;
+    case 'Text':
+    case 'BasicText': {
+      view.textContent = label(a.text ?? a[0]);
+      s.display = 'block';
+      const style = a.style?.split('.').pop();
+      s.fontSize = px(a.fontSize ? clamp(dim(resolve(a.fontSize,context)),256) : typeScale.get(style) ?? 16);
+      if (a.color) s.color = composeColor(a.color,context);
+      if (a.fontWeight) s.fontWeight = ({Bold:'700', SemiBold:'600', Medium:'500', Light:'300', Black:'900'})[a.fontWeight.split('.').pop()] || '400';
+      if (a.fontStyle === 'FontStyle.Italic') s.fontStyle = 'italic';
+      if (a.textAlign) s.textAlign = composeAlignment(a.textAlign,false) || 'start';
+      if (a.maxLines === '1') { s.whiteSpace = 'nowrap'; s.textOverflow = 'ellipsis'; }
+      break;
+    }
+    case 'Button':
+    case 'FilledTonalButton':
+    case 'OutlinedButton':
+    case 'TextButton':
+      view.classList.add('bp-button');
+      s.textTransform = 'none';
+      s.gap = '8px';
+      if (name !== 'Button') {
+        s.backgroundColor = name === 'FilledTonalButton' ? '#e8def8' : 'transparent';
+        s.color = '#6750a4';
+        if (name === 'OutlinedButton') s.border = '1px solid #79747e';
+      }
+      if (a.shape) s.borderRadius = px(dim(a.shape));
+      break;
+    case 'OutlinedTextField':
+    case 'TextField':
+      widget(view,'EditText',{text:label(a.value ?? a[0])},context);
+      if (name === 'OutlinedTextField') { s.border = '1px solid #79747e'; s.background = 'transparent'; }
+      break;
+    case 'Checkbox':
+    case 'Switch':
+    case 'RadioButton':
+      widget(view,name === 'Checkbox' ? 'CheckBox' : name,{checked:a.checked ?? a.selected ?? a[0]},context);
+      break;
+    case 'HorizontalDivider':
+    case 'Divider':
+      s.width = '100%';
+      s.height = px(dim(a.thickness || '1dp'));
+      s.backgroundColor = composeColor(a.color,context) || '#cac4d0';
+      break;
+    case 'CircularProgressIndicator':
+    case 'LinearProgressIndicator':
+      s.width = name.startsWith('Linear') ? '100%' : '40px';
+      widget(view,'ProgressBar',{progress:parseFloat(a.progress ?? a[0] ?? '0.4')*100,
+        indeterminate:String(name.startsWith('Circular'))},context);
+      break;
+    case 'Image':
+    case 'Icon':
+      widget(view,'ImageView',{src:a.painter ?? a[0],contentDescription:a.contentDescription},context);
+      context.notes.add('Images use local shapes or placeholders');
+      break;
+    default:
+      // Never display an unknown callback body as though it had executed.
+      view.classList.add('bp-unknown');
+      view.textContent = name.slice(0,64);
+      context.notes.add('Unsupported Compose call · ' + name.slice(0,48));
+      renderChildren = false;
+  }
+  if (Object.values(a).includes(null)) context.notes.add('Dynamic or unsupported arguments omitted');
+  if (a.enabled === 'false') s.opacity = '0.4';
+  modifiers(view,call.mods,context,parent);
+  if (renderChildren) {
+    for (const child of children) view.append(composeNode(child,context,s.display === 'contents' ? parent : name,depth+1));
+  }
+  return view;
+}
+
+
+export function renderComposePreview(container, model, resources = {}) {
+  renderPane(container,resources,null,model || {});
+}
+
 export function renderPreview(container, xml, resources = {}) {
+  renderPane(container,resources,xml,null);
+}
+
+function renderPane(container, resources, xml, model) {
   const root = element('div', 'br-preview');
   const stage = element('div', 'bp-stage');
   const state = settings.get(container) || {index: 1, landscape: false};
@@ -594,16 +918,35 @@ export function renderPreview(container, xml, resources = {}) {
   const [width, height] = devices[state.index];
   stage.style.setProperty('--w', px(state.landscape ? height : width));
   stage.style.setProperty('--h', px(state.landscape ? width : height));
-  const context = {resources: resources || {}, count: 0, groups: [], notes: new Set(), shapes: new Map(), drawableBytes: 0};
+  const context = {resources: resources || {}, count: 0, groups: [], notes: new Set(), shapes: new Map(), drawableBytes: 0,
+    layouts: new Map(), layoutBytes: 0, includes: 0, stack: new Set()};
   root.append(element('style', '', css));
   try {
-    let layout = parse(xml);
-    if (layout.localName === 'layout') layout = [...layout.children].find(node => node.localName !== 'data');
-    if (!layout) throw Error('Add a root view to the layout.');
-    if (['resources', 'manifest', 'shape', 'selector', 'vector', 'menu'].includes(layout.localName)) {
-      throw Error('Open a layout XML file from res/layout to preview it.');
-    }
-    const {view} = build(layout, context);
+    const caption = element('div','bp-caption',model ? 'Compose · Approximate' : 'XML · Approximate');
+    caption.title = 'Static layout estimate. Check appearance and behavior on an Android device.';
+    root.append(caption);
+    let view;
+    if (model) {
+      if (model.issue) throw Error(model.issue);
+      if (!model.entries?.length) throw Error('Add a @Composable function or setContent block.');
+      const index = Math.max(0,model.entries.findIndex(entry => entry.name === state.entry));
+      const entry = model.entries[index];
+      if (model.entries.length > 1) {
+        const picker = element('select','bp-entry');
+        picker.setAttribute('aria-label','Compose preview function');
+        for (const item of model.entries) picker.append(element('option','',item.name));
+        picker.selectedIndex = index;
+        picker.onchange = () => {
+          state.entry = model.entries[picker.selectedIndex].name;
+          renderComposePreview(container,model,resources);
+          container.querySelector('.bp-entry')?.focus({preventScroll:true});
+        };
+        caption.append(picker);
+      }
+      view = element('div','bp-composition');
+      if (!entry.children.length) context.notes.add('No static layout calls in ' + entry.name);
+      for (const call of entry.children) view.append(composeNode(call,context,'',0));
+    } else view = build(layoutRoot(xml),context).view;
     const phone = element('div', 'bp-phone');
     const display = element('div', 'bp-display');
     const status = element('div', 'bp-status', '9:41');
@@ -614,7 +957,7 @@ export function renderPreview(container, xml, resources = {}) {
     phone.append(display);
     stage.append(phone);
     root.append(stage, phoneControls(state, focus => {
-      renderPreview(container, xml, resources);
+      renderPane(container, resources, xml, model);
       container.querySelector(focus)?.focus({preventScroll: true});
     }));
     container.replaceChildren(root);

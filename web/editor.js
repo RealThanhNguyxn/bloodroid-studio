@@ -39,6 +39,10 @@ const style = `
 .bs-editor .bs-issue { color:#ff757f; }
 .bs-editor .bs-issue::before { content:'●'; float:left; padding-left:8px; font-size:10px; }
 .bs-editor .bs-error { text-decoration:underline wavy #f36a75; text-underline-offset:3px; }
+.bs-editor .bs-warning { text-decoration-color:#dda94c; }
+.bs-editor .bs-num.bs-warning { color:#efbf68; }
+.bs-editor .bs-num.bs-fix::before { content:'◆'; color:#f6c876; }
+.bs-editor .bs-issue:hover { background:#384252; }
 .bs-editor .tok-keyword { color:#cf8e6d; }
 .bs-editor .tok-type { color:#8bbbd8; }
 .bs-editor .tok-string { color:#6aab73; }
@@ -58,9 +62,14 @@ const style = `
 .bs-editor button { background:transparent; color:inherit; border:none; padding:3px 8px;
     font:inherit; text-transform:none; border-radius:4px; cursor:pointer; white-space:nowrap; }
 .bs-editor button:hover { background:#41444a; }
-.bs-editor .bs-complete { max-width:95%; overflow:auto; border-radius:5px; padding:3px;
-    box-shadow:0 5px 14px #0006; }
-.bs-editor .bs-complete button { display:block; width:100%; text-align:left; font:13px/18px monospace; }
+.bs-editor .bs-complete { width:max-content; min-width:min(220px,95%); max-width:min(470px,95%);
+    overflow:auto; border-radius:7px; padding:4px; background:#272b33; z-index:3;
+    scrollbar-width:thin; box-shadow:0 8px 24px #0006; }
+.bs-editor .bs-complete button { display:flex; gap:9px; width:100%; text-align:left;
+    align-items:center; justify-content:start; padding:5px 9px; font:13px/18px monospace; }
+.bs-editor .bs-complete small { font:12px system-ui; margin-left:auto; color:#afb8ca; }
+.bs-editor .bs-complete small,.bs-editor .bs-complete span { overflow:hidden; text-overflow:ellipsis; }
+.bs-editor .bs-complete b { color:#a4d7be; font:600 11px system-ui; min-width:12px; }
 .bs-editor .bs-complete [aria-selected=true] { background:#2e436e; color:white; }
 .bs-editor:has(.bs-find:not([hidden])) { --bar:42px; }
 .bs-editor:has(.bs-find-row + .bs-find-row:not([hidden])):has(.bs-find:not([hidden])) { --bar:72px; }
@@ -120,10 +129,19 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         el.spellcheck = false
     }
 
-    let text = '', starts, tokens, issues
+    let text = '', starts, tokens, issues, syntax, extra, assistant
+    let completionTimer, request = 0, suggestions = [], choice, prefixStart
     let first, limit, base, end, anchor, head, current = -1
     let appliedStart, appliedEnd, appliedDirection, filename, navigationFrame
-    const undo = [], redo = []
+    // A tab owns history for exactly one buffer. The view remains a small,
+    // serializable cursor/scroll record and releasing it releases the history.
+    const histories = new WeakMap()
+    let documentState
+    function historyFor(view, name, value) {
+        const state = histories.get(view)
+        return state && state.name === name && state.text === value
+            ? state : {name,text:value,undo:[],redo:[]}
+    }
     const left = () => Math.min(anchor, head)
     const right = () => Math.max(anchor, head)
     const rowOf = offset => upperBound(starts, offset) - 1
@@ -152,6 +170,8 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
             const errors = issues.get(row)
             if (errors) {
                 number.classList.add('bs-issue')
+                number.classList.toggle('bs-warning',errors.every(d => d.severity === 'warning'))
+                number.classList.toggle('bs-fix',errors.some(d => d.fixes?.length))
                 number.title = errors.map(d => d.message).join('\n')
             }
             const match = !find.hidden && head !== anchor && left() >= starts[row] && right() <= stop &&
@@ -159,19 +179,23 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
             let pos = starts[row], e = 0
             while (pos < stop) {
                 while (t < tokens.length && tokens[t].end <= pos) t++
-                while (errors && e < errors.length && errors[e].offset < pos) e++
+                while (errors && e < errors.length && errors[e].stop <= pos) e++
                 const tok = tokens[t]
-                const error = errors?.[e]?.offset
+                const issue = errors?.[e]
+                const error = issue && issue.offset <= pos
                 const kind = tok && tok.start <= pos ? (kinds[tok.kind] || tok.kind || 'plain') : ''
                 const matched = match && pos >= left() && pos < right()
                 const boundary = matched ? right() : match && pos < left() ? left() : stop
                 const next = Math.min(boundary, (kind ? tok.end : tok?.start) ?? stop,
-                    error === pos ? pos + (text.codePointAt(pos) > 65535 ? 2 : 1) : error ?? stop)
+                    error ? issue.stop : issue?.offset ?? stop)
                 const chunk = text.slice(pos, next)
-                if (kind || error === pos || matched) {
+                if (kind || error || matched) {
                     const span = node(line, 'span', kind ? 'tok-' + kind : '', chunk)
                     if (matched) span.classList.add('bs-match')
-                    if (error === pos) span.classList.add('bs-error')
+                    if (error) {
+                        span.classList.add('bs-error')
+                        if (issue.severity === 'warning') span.classList.add('bs-warning')
+                    }
                 } else line.append(chunk)
                 pos = next
             }
@@ -267,11 +291,22 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
 
     function setAnalysis({tokens: incoming = [], diagnostics = []}) {
         tokens = incoming
+        syntax = diagnostics
+        setDiagnostics(extra)
+    }
+
+    function setDiagnostics(diagnostics = []) {
+        extra = diagnostics
         issues = new Map()
-        for (const d of diagnostics) {
-            if (d.line < 1 || d.line > starts.length) continue
-            if (!issues.has(d.line - 1)) issues.set(d.line - 1, [])
-            issues.get(d.line - 1).push({...d, offset:offsetAt(d.line, d.column || 1)})
+        for (const d of [...syntax,...extra]) {
+            if (!Number.isInteger(d.line) || d.line < 1 || d.line > starts.length) continue
+            const row = d.line - 1
+            const offset = offsetAt(d.line, Number.isInteger(d.column) ? d.column : 1)
+            const length = text.codePointAt(offset) > 65535 ? 2 : 1
+            const end = d.start === offset && Number.isInteger(d.end) ? d.end : offset
+            const stop = Math.min(lineEnd(row),Math.max(offset + length,end))
+            if (!issues.has(row)) issues.set(row, [])
+            issues.get(row).push({...d,offset,stop})
         }
         for (const items of issues.values()) items.sort((a, b) => a.offset - b.offset)
         highlight()
@@ -279,19 +314,22 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
 
     function getViewState() {
         readSelection()
-        return {anchor, head, scrollTop:scroll.scrollTop, scrollLeft:scroll.scrollLeft}
+        const view = {anchor, head, scrollTop:scroll.scrollTop, scrollLeft:scroll.scrollLeft}
+        histories.set(view,documentState)
+        return view
     }
 
     function setText(value, name = '', view) {
         cancelAnimationFrame(navigationFrame)
+        dismiss()
         if (find.contains(document.activeElement)) focus()
         find.hidden = menu.hidden = true
         extending = false
         filename = name
-        undo.length = redo.length = 0
         text = (value ?? '').replace(/\r\n?/g, '\n')
+        documentState = historyFor(view,name,text)
         input.setAttribute('aria-label', filename || 'Source editor')
-        tokens = []
+        tokens = []; syntax = []; extra = []
         issues = new Map()
         anchor = Math.max(0, Math.min(text.length, view?.anchor ?? 0))
         head = Math.max(0, Math.min(text.length, view?.head ?? anchor))
@@ -316,7 +354,10 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         if (index < 0) return
         const row = first + index
         focus()
-        select(starts[row], starts[row + 1] ?? text.length)
+        if (assistant && issues.has(row)) {
+            select(issues.get(row)[0].offset)
+            assistant.action('fix')
+        } else select(starts[row], starts[row + 1] ?? text.length)
     })
 
     function readSelection(extend = extending) {
@@ -328,6 +369,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         const backward = direction === 'backward'
         if (!extend) anchor = base + (backward ? b : a)
         head = base + (backward ? a : b)
+        dismiss()
         input.style.caretColor = ''
         markLine()
         notifyCursor()
@@ -336,6 +378,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     // Record only the replaced range. Native undo cannot span textarea windows.
     function apply(from, to, value, a, b) {
         text = text.slice(0, from) + value + text.slice(to)
+        documentState.text = text
         anchor = a
         head = b
         // Keep unaffected visible tokens until the next asynchronous Blood
@@ -349,15 +392,19 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
                 visible.push({...token, start:token.start + delta, end:token.end + delta})
         }
         tokens = visible
+        syntax = []; extra = []
         issues.clear()
         indexLines()
         render(true)
         reveal()
-        if (!menu.hidden) complete()
+        const refresh = !menu.hidden
+        dismiss()
         onChange?.(text)
+        if (refresh && !assistant) complete()
     }
 
     function replace(from, to, value, a = from + value.length, b = a, typing = false) {
+        const {undo,redo} = documentState
         const prior = undo.at(-1)
         const now = performance.now()
         if (typing && from === to && prior?.typing && prior.from + prior.value.length === from &&
@@ -375,14 +422,65 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     }
 
     function history(back) {
-        const item = (back ? undo : redo).pop()
+        const {undo,redo} = documentState
+        const source = back ? undo : redo
+        const item = source.at(-1)
         if (!item) return
+        if (item.group) return item.group(back)
+        source.pop()
         item.typing = false
         const destination = back ? redo : undo
         destination.push(item)
         const {from, old, value, before, after} = item
         if (back) apply(from, from + value.length, old, ...before)
         else apply(from, from + old.length, value, ...after)
+    }
+
+    // One marker on every participating history. Validate the entire group
+    // before touching a single buffer, also when undo starts in another tab.
+    function stage(changes, {tabs,getCurrent,updated,warn}) {
+        const active = getCurrent()
+        const members = changes.map(({file,before,after,caret}) => {
+            const view = file === active ? getViewState() : file.view || {anchor:0,head:0}
+            const state = historyFor(view,file.path,before)
+            if (file.text !== before || (tabs.has(file.path) && tabs.get(file.path) !== file) ||
+                (file === active && (state !== documentState || text !== before)))
+                throw Error('The preview has changed. Review the edits again.')
+            const next = {...view,anchor:caret,head:caret}
+            return {file,state,before,after,view,next}
+        })
+        function move(back, initial = false) {
+            const current = getCurrent()
+            const from = back ? 'undo' : 'redo'
+            const to = back ? 'redo' : 'undo'
+            if (!initial) for (const {file,state,before,after} of members) {
+                if (tabs.get(file.path) !== file || state[from].at(-1) !== marker ||
+                    file.text !== (back ? after : before) ||
+                    (file === current ? documentState : histories.get(file.view)) !== state) {
+                    warn('Cannot change the group. Check newer edits or closed tabs in ' + file.path)
+                    return
+                }
+            }
+            for (const {file,state,before,after,view,next} of members) {
+                if (initial) {
+                    tabs.set(file.path,file)
+                    state.redo.length = 0
+                    if (state.undo.length >= 300) state.undo.shift()
+                } else state[from].pop()
+                state[to].push(marker)
+                file.text = state.text = back ? before : after
+                file.view = back ? view : next
+                histories.set(file.view,state)
+                file.info = undefined
+            }
+            if (members.some(m => m.file === current)) {
+                setText(current.text,current.path,current.view)
+                reveal()
+            }
+            updated(members.map(m => m.file),initial ? 'Applied' : back ? 'Undid' : 'Redid')
+        }
+        const marker = {group:move}
+        move(false,true)
     }
 
     function indent(remove) {
@@ -427,9 +525,21 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         }
     })
     input.addEventListener('pointerdown', event => {
-        menu.hidden = true
+        dismiss()
         extending = event.shiftKey
         if (!extending) appliedStart = -1
+    })
+    input.addEventListener('click', event => {
+        if (assistant && (event.ctrlKey || event.metaKey)) {
+            readSelection()
+            assistant.action('definition')
+        }
+    })
+    input.addEventListener('contextmenu', event => {
+        if (!assistant) return
+        event.preventDefault()
+        readSelection()
+        assistant.action('actions')
     })
     for (const type of ['copy', 'cut']) input.addEventListener(type, event => {
         readSelection()
@@ -469,6 +579,9 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         }
         replace(base + start, base + oldEnd, next.slice(start, newEnd),
             base + input.selectionStart, base + input.selectionEnd, event.inputType === 'insertText')
+        if (assistant && !event.isComposing && event.inputType === 'insertText' &&
+            /(?:[\w$]{2}|\.)$/.test(text.slice(Math.max(0,head-2),head)) && /\.(kt|java)$/i.test(filename))
+            completionTimer = setTimeout(() => complete(true),160)
     })
     input.addEventListener('keydown', event => {
         if (event.isComposing || event.defaultPrevented) return
@@ -477,12 +590,17 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         const key = event.key.toLowerCase()
         extending = event.shiftKey
         if (!menu.hidden && ['arrowup','arrowdown','tab','enter','escape'].includes(key)) {
-            if (key === 'escape') menu.hidden = true
+            if (key === 'escape') dismiss()
             else if (key === 'tab' || key === 'enter') accept()
             else choose(choice + (key === 'arrowup' ? -1 : 1))
         } else if (mod && key === ' ') complete()
+        else if (assistant && key === 'f12') assistant.action(event.shiftKey ? 'references' : 'definition')
+        else if (assistant && (key === 'f2' || (event.shiftKey && key === 'f6'))) assistant.action('rename')
+        else if (assistant && event.altKey && key === 'enter') assistant.action('fix')
+        else if (assistant && event.shiftKey && key === 'f10') assistant.action('actions')
         else if (mod && !event.shiftKey && (key === 'f' || key === 'h')) openFind(key === 'h')
         else if (key === 'escape' && !find.hidden) closeFind()
+        else if (key === 'escape' && assistant) dismiss()
         else if (key === 'f3' && query.value) search(event.shiftKey)
         else if (mod && !event.shiftKey && key === 's') onSave?.()
         else if (mod && key === 'a') select(0, text.length)
@@ -499,7 +617,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         else if (key === 'enter' && !mod) newline()
         else {
             if (key.startsWith('arrow') || ['home','end','delete','backspace'].includes(key)) {
-                menu.hidden = true
+                dismiss()
                 if (head < base || head > end) reveal()
                 cancelAnimationFrame(navigationFrame)
                 navigationFrame = requestAnimationFrame(() => {
@@ -522,7 +640,7 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
     }
 
     function openFind(withReplace) {
-        menu.hidden = true
+        dismiss()
         find.hidden = false
         replaceRow.hidden = !withReplace
         const selection = text.slice(left(), Math.min(right(), left() + 512))
@@ -589,39 +707,61 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         event.preventDefault()
     }
 
-    let choice, prefixStart
+    function dismiss() {
+        clearTimeout(completionTimer)
+        request++
+        menu.hidden = true
+        suggestions = []
+        input.removeAttribute('aria-activedescendant')
+    }
+
+    function context() {
+        readSelection()
+        const row = rowOf(head)
+        return {text,path:filename,offset:head,line:row+1,column:head-starts[row]+1,
+            start:left(),end:right(),issues:issues.get(row) || []}
+    }
+
     function choose(index) {
         choice = (index + menu.children.length) % menu.children.length
         Array.from(menu.children).forEach((item, i) => item.setAttribute('aria-selected', i === choice))
         menu.children[choice].scrollIntoView({block:'nearest'})
+        input.setAttribute('aria-activedescendant',menu.children[choice].id)
     }
 
     function accept() {
-        menu.hidden = true
-        replace(prefixStart, head, menu.children[choice].textContent)
+        const item = suggestions[choice]
+        dismiss()
+        if (!item) return
+        if (item.local) replace(prefixStart,head,item.name)
+        else assistant.accept(item)
     }
 
-    function complete() {
-        menu.hidden = true
+    async function complete(automatic = false) {
+        dismiss()
         if (head !== anchor) return
-        const xml = /\.xml$/i.test(filename)
-        const before = text.slice(Math.max(head - 100, starts[rowOf(head)]), head)
-        const prefix = before.match(xml ? /[\w:.-]*$/ : /[@\w$]*$/)[0]
-        prefixStart = head - prefix.length
-        const dictionary = xml ? words.xml : words.android + ' ' + (/\.kts?$/i.test(filename) ? words.kotlin : words.java)
-        const nearby = text.slice(Math.max(0, head - 8192), head + 8192)
-        const names = nearby.match(xml ? /[\w:-]+/g : /[a-zA-Z_$][\w$]*/g) || []
-        const candidates = new Set([...dictionary.split(' '), ...names])
+        const snapshot = context()
+        const id = request
+        if (assistant && /\.(java|kt)$/i.test(filename)) {
+            let items
+            try { items = await assistant.complete(snapshot) }
+            catch (error) { if (id === request && !automatic) assistant.warn(error) }
+            if (id !== request || text !== snapshot.text || head !== snapshot.offset ||
+                document.activeElement !== input) return
+            suggestions = (items || []).slice(0,40)
+            if (automatic && !suggestions.length) return
+        }
+        if (!suggestions.length) suggestions = localWords()
         menu.replaceChildren()
-        for (const name of candidates) {
-            if (name === prefix || !name.toLowerCase().startsWith(prefix.toLowerCase())) continue
-            const el = button(menu, name, name, () => {
-                choice = Array.prototype.indexOf.call(menu.children, el)
-                accept()
-            })
-            el.setAttribute('role', 'option')
+        for (const [i,item] of suggestions.entries()) {
+            const el = button(menu,'',item.name,() => { choice = i; accept() })
+            if (item.kind) node(el,'b','',item.kind[0].toUpperCase())
+            node(el,'span','',item.name)
+            const detail = item.qualified || item.detail || item.kind
+            if (detail) node(el,'small','',detail)
+            el.id = menu.id+'-'+i
+            el.setAttribute('role','option')
             el.tabIndex = -1
-            if (menu.children.length === 8) break
         }
         if (!menu.children.length) return
         reveal()
@@ -632,20 +772,44 @@ export function createEditor(container, {onChange, onSave, onCursor} = {}) {
         const x = rect.left - box.left + caretX(row)
         const y = rect.bottom - box.top
         menu.hidden = false
-        menu.style.maxHeight = Math.max(y - ROW, box.height - y) - 10 + 'px'
+        menu.style.maxHeight = Math.min(260,Math.max(y - ROW, box.height - y) - 10) + 'px'
         menu.style.top = (y + menu.offsetHeight > box.height ? y - ROW - menu.offsetHeight : y) + 'px'
         menu.style.left = Math.max(0, Math.min(x, box.width - menu.offsetWidth)) + 'px'
         choose(0)
     }
 
+    function localWords() {
+        const xml = /\.xml$/i.test(filename)
+        const before = text.slice(Math.max(head - 100, starts[rowOf(head)]), head)
+        const prefix = before.match(xml ? /[\w:.-]*$/ : /[@\w$]*$/)[0]
+        prefixStart = head - prefix.length
+        const dictionary = xml ? words.xml : words.android + ' ' + (/\.kts?$/i.test(filename) ? words.kotlin : words.java)
+        const nearby = text.slice(Math.max(0, head - 8192), head + 8192)
+        const names = nearby.match(xml ? /[\w:-]+/g : /[a-zA-Z_$][\w$]*/g) || []
+        const candidates = new Set([...dictionary.split(' '), ...names])
+        const items = []
+        for (const name of candidates) {
+            if (name === prefix || !name.toLowerCase().startsWith(prefix.toLowerCase())) continue
+            items.push({name,local:true})
+            if (items.length === 8) break
+        }
+        return items
+    }
+
+    menu.id = 'bs-suggest-' + document.querySelectorAll('.bs-complete').length
+    input.setAttribute('aria-autocomplete','list')
+    input.setAttribute('aria-controls',menu.id)
     menu.onmousedown = event => event.preventDefault()
-    input.onblur = () => { menu.hidden = true }
+    input.onblur = dismiss
 
     setText()
     return {
-        setText, getText:() => text, setAnalysis, focus, getViewState,
+        setText, getText:() => text, setAnalysis, focus, getViewState, stage,
+        context, complete, dismiss, setDiagnostics,
+        setAssistant(value) { assistant = value },
+        replaceText(value, caret) { replace(0,text.length,value,caret) },
         goTo(line, column = 1, endColumn = column) {
-            menu.hidden = true
+            dismiss()
             focus()
             select(offsetAt(line, column), offsetAt(line, endColumn ?? column))
         }

@@ -3,6 +3,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
 const { createMirror } = require('./mirror.cjs')
+const { createTerminal } = require('./terminal.cjs')
 
 function projectPath(args, defaultApp = false) {
   // In development Electron switches can precede the app entry point.
@@ -24,7 +25,7 @@ function hostPath(inherited, platform = process.platform) {
 const operations = new Set([
   'info', 'open', 'create', 'refresh', 'read', 'save', 'analyze', 'index', 'search',
   'tools', 'install', 'license', 'progress', 'cancel', 'virtual', 'execute', 'screen',
-  'devices', 'debug', 'wireless', 'profileSample'
+  'devices', 'debug', 'code', 'vcs', 'diagnostics', 'cancelDiagnostics', 'profileSample', 'wireless'
 ])
 const MiB = 1024 * 1024
 
@@ -50,6 +51,7 @@ function startHost(root, project) {
   delete env.BS_KEY
 
   const mirror = createMirror(router, root, env)
+  const terminal = createTerminal(root, env)
   let switches = 0
   const queue = []
   const active = new Set()
@@ -76,7 +78,7 @@ function startHost(root, project) {
         child.stdin.destroy()
         child.stdout.destroy()
       }
-      const job = { cancel, done: new Promise(done => child.once('close', done)) }
+      const job = { op, cancel, done: new Promise(done => child.once('close', done)) }
       active.add(job)
       const timer = setTimeout(() => cancel('Studio request timed out'), timeout)
       child.stdout.setEncoding('utf8').on('data', chunk => {
@@ -112,20 +114,37 @@ function startHost(root, project) {
     }
   }
 
+  function cancelDiagnostics() {
+    const message = 'Diagnostics cancelled'
+    for (const job of active) if (job.op === 'diagnostics') job.cancel(message)
+    for (let i = queue.length - 1; i >= 0; --i) {
+      if (queue[i].op !== 'diagnostics') continue
+      const [job] = queue.splice(i, 1)
+      queuedBytes -= job.bytes
+      job.reject(new Error(message))
+    }
+  }
+
   async function request(op, args = {}) {
     if (stopping) throw new Error('Studio is closing')
     if (!operations.has(op) || !args || Object.getPrototypeOf(args) !== Object.prototype) {
       throw new Error('Invalid Studio request')
     }
+    if (op === 'cancelDiagnostics') {
+      cancelDiagnostics()
+      return { ok: true }
+    }
     const body = JSON.stringify(args)
     const bytes = Buffer.byteLength(body)
-    if (bytes > 8 * MiB || queue.length >= 256 || queuedBytes + bytes > 32 * MiB) {
+    if (bytes > (op === 'wireless' ? 512 : 8 * MiB) || queue.length >= 256 || queuedBytes + bytes > 32 * MiB) {
       throw new Error('Studio request limit exceeded')
     }
     const switching = op === 'open' || op === 'create'
+    if (switching || op === 'execute' || op === 'diagnostics') cancelDiagnostics()
     if (switching) {
       switches++
       mirror.stop()
+      terminal.stop()
     }
     return new Promise((resolve, reject) => {
       queuedBytes += bytes
@@ -137,7 +156,7 @@ function startHost(root, project) {
   async function shutdown() {
     for (const job of queue.splice(0)) job.reject(new Error('Studio is closing'))
     for (const job of active) job.cancel('Studio is closing')
-    await Promise.all([mirror.stop(), ...Array.from(active, job => job.done)])
+    await Promise.all([mirror.stop(), terminal.stop(), ...Array.from(active, job => job.done)])
     try {
       await invoke('shutdown', '{}', 20_000)
     } finally {
@@ -148,7 +167,17 @@ function startHost(root, project) {
     if (stopping || switches) throw new Error('Studio project unavailable')
     return mirror.start(args)
   }
-  return { request, mirrorStart, mirrorRead: mirror.read, mirrorStop: mirror.stop,
+  function terminalStart(args, confirm) {
+    if (stopping || switches) throw new Error('Studio project unavailable')
+    return terminal.start(args, async key => {
+      const info = await request('info')
+      if (stopping || switches || key !== info.key || !info.root) return false
+      return confirm(info.root)
+    })
+  }
+  return { request, terminalStart, terminalRead: terminal.read, terminalWrite: terminal.write,
+    terminalResize: terminal.resize, terminalStop: terminal.stop,
+    mirrorStart, mirrorRead: mirror.read, mirrorStop: mirror.stop,
     stop: () => stopping ??= shutdown() }
 }
 
