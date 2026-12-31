@@ -106,11 +106,13 @@ pub fn index(root: &str, request: &str) -> &str {
     let fd = index_store.lock(&mut s, false);
     // Another window is indexing this project. Report its progress.
     let brief = str_eq(json.field(request, "progress"), "true");
+    if s.failed { return json.error("Cannot write the project index. Check free disk space."); }
     if fd < 0 { return pending(&mut s, brief, true); }
     index_store.reload(&mut s);
     let mut b = index_store.budget();
     let ready = advance(&mut s, &mut b);
     sys.unlock(fd);
+    if s.failed { return json.error("Cannot write the project index. Check free disk space."); }
     let mut out = mem.new(4096);
     if !ready || !mem.load(&mut out, index_store.file(&mut s, "result"), 16777216) {
         if s.phase == 0 { return json.error("Cannot update the project index"); }

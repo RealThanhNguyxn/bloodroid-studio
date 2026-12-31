@@ -174,6 +174,39 @@ test('a second window waits while another one holds the pass', { skip: !fs.exist
   holder.kill()
 })
 
+test('a store that cannot be written ends the pass with an error', { skip: process.getuid?.() === 0 }, t => {
+  const { data, write, call, index } = project(t)
+  app(write, 2, 6)
+  const first = index().result
+  const store = join(data, 'index', fs.readdirSync(join(data, 'index'))[0])
+  const stop = () => {
+    // The editor repeats pending answers, so one must never come back forever.
+    for (let i = 0; i < 20; i++) {
+      const result = call('analysis', 'index', i ? { progress: true } : {})
+      if (!result.pending) return result
+    }
+    assert.fail('the pass never ended')
+  }
+
+  // The state cannot be replaced, as on a full disk.
+  write('m0/src/main/res/values/extra.xml', '<resources><string name="extra">E</string></resources>')
+  fs.rmSync(join(store, 'state'))
+  fs.mkdirSync(join(store, 'state'))
+  assert.match(stop().error, /Cannot write the project index/)
+  fs.rmdirSync(join(store, 'state'))
+  assert.equal(index().result.symbols.length, first.symbols.length + 1)
+
+  // A read-only store is not mistaken for another window holding the pass.
+  write('m1/src/main/res/values/more.xml', '<resources><string name="more">M</string></resources>')
+  const modes = [store, join(store, 'lock')].map(path => [path, fs.statSync(path).mode])
+  t.after(() => modes.forEach(([path, mode]) => fs.existsSync(path) && fs.chmodSync(path, mode)))
+  fs.chmodSync(join(store, 'lock'), 0o400)
+  fs.chmodSync(store, 0o500)
+  assert.match(stop().error, /Cannot write the project index/)
+  modes.forEach(([path, mode]) => fs.chmodSync(path, mode))
+  assert.equal(index().result.symbols.length, first.symbols.length + 2)
+})
+
 test('without a data folder the index lives in the session', t => {
   const { base, write, call } = project(t)
   app(write, 1, 3)
