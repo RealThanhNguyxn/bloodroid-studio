@@ -42,6 +42,16 @@ The 11 standalone Blood executables totaled 1,440,848 bytes. The 219,896-byte an
 | 128 layouts, new index session | 13.38 | 13.53 |
 | Same index, cached session | 2.11 | 6.00 |
 
+## Large projects
+
+`perf/large.cjs` creates a synthetic Android project and times the requests Studio sends when it opens one: the listing, a cold index pass, a second pass with nothing changed and a pass after one edit. It reports the peak resident memory of any single worker process.
+
+```sh
+FILES=100000 node perf/large.cjs build /path/to/scratch
+```
+
+On the four-core VM described below a 100,000-file project (414 MB) listed in 30 ms and indexed in 37 s over 402 steps with a 104 MiB worker peak. A pass with nothing changed took 0.43 s with a 13 MiB peak, a pass after one edit 0.76 s with 31 MiB, and a search of every file 1.3 s with 39 MiB.
+
 ## Building and measuring the native engine
 
 The standalone build uses the [pinned Blood seed](https://github.com/jkindrix/blood/tree/3ceccbd2d0a57d43bf6d45a197fdc90d553eddf2) and its runtime sources on Linux x86-64. Set BLOOD_ROOT to that checkout and install LLVM and Clang 18. Run the following from the repository root.
@@ -52,7 +62,7 @@ perf/native.sh "$BLOOD_ROOT" native/analysis.blood build/analysis
 RUNS=31 node perf/bench.cjs build/analysis
 ```
 
-The helper builds the runtime IR once per output directory. The key covers the seed, runtime sources, and local ABI adapters. The adapters remove duplicate declarations and the runtime entry point, supply missing intrinsics and restore variadic POSIX signatures for Darwin arm64. LLVM internalizes everything except main, removes unused code and runs O2 across modules. Clang links dispatch support from the upstream archive and strips unused sections and symbols. Use BS_EMIT_BC=1 or a .bc destination to stop before linking. Package only executables. The minimal seed release fallback lacks the FFI normalization required by multi-module workers.
+The helper builds the runtime IR once per output directory. The key covers the seed, runtime sources, and local ABI adapters. The adapters remove duplicate declarations and the runtime entry point, supply missing intrinsics and restore variadic POSIX signatures for Darwin arm64. One adapter, `locals.awk`, turns the tracked heap cell the seed emits for every local whose address is taken into a plain allocation and reads slice lengths inline. LLVM then removes the cells that never leave their frame, which is most of them. LLVM internalizes everything except main, removes unused code and runs O2 across modules. Clang links dispatch support from the upstream archive and strips unused sections and symbols. Use BS_EMIT_BC=1 or a .bc destination to stop before linking. Package only executables. The minimal seed release fallback lacks the FFI normalization required by multi-module workers.
 
 Use Node 22 or newer for the measurements. Each analysis sample includes process creation, request and response pipes and exit. The fixture includes Java and XML editing, a 256 KiB comment, UTF-16 and malformed input checks, a 56-hit search, unsaved edits and 128 layout files. Three warmups precede each timed series. Pass additional executables to rotate their order each round. Every response must match the first executable byte for byte and pass a workload-specific check. The output includes file lengths, raw milliseconds, medians and nearest-rank p95. Pin to an available CPU with taskset for less scheduler noise.
 

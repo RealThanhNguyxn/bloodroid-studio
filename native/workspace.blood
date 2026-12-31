@@ -2,14 +2,17 @@
 // key, serializes project switches, and launches the builder for creation.
 mod sys;
 mod json;
+mod mem;
 mod files;
+mod tree;
 
 fn info(root: &str) -> &str {
     let dir = files.root_fd(root);
     if dir < 0 { return json.error("Select a project folder"); }
     sys.close(dir);
-    let names = files.list(root,false);
-    if names.len() > 10000 { return json.error("Too many files. Open a smaller project folder."); }
+    let limit = tree.eager();
+    let names = tree.paths(root, limit);
+    let partial = names.len() > limit;
     let mut result = String.new();
     result.push_str("{\"root\":");
     result.push_str(json.quote(root));
@@ -19,15 +22,69 @@ fn info(root: &str) -> &str {
     result.push_str(json.quote(sys.env("BS_KEY")));
     result.push_str(",\"projects\":");
     result.push_str(json.quote(sys.join(sys.env("HOME"),"BloodroidProjects")));
+    if partial { result.push_str(",\"partial\":true"); }
     result.push_str(",\"files\":[");
     let mut i: usize = 0;
-    while i < names.len() {
+    while !partial && i < names.len() {
         if i != 0 { result.push_str(","); }
         result.push_str(json.quote(names[i]));
         i += 1;
     }
     result.push_str("]}");
     result.as_str()
+}
+
+// One folder of a large project: listed subfolders, then editable files.
+fn list(root: &str, req: &str) -> &str {
+    let dir = json.get(req,"dir");
+    if files.failed(files.checked(dir)) || dir.starts_with("/") || dir.ends_with("/") {
+        return json.error("Choose a folder inside the project");
+    }
+    let offset_value = json.field(req,"offset");
+    let offset = mem.decimal(mem.ptr(offset_value), 0, str_len(offset_value) as usize);
+    let mut w = tree.open(root, false);
+    let cursor = if str_len(dir) == 0 { "/" } else { json.cat("/",dir,"/") };
+    tree.resume(&mut w, cursor, true);
+    if !tree.next(&mut w) || !mem.same(w.path.p, w.path.len, mem.at(mem.ptr(cursor),1), (str_len(cursor) as usize)-1) {
+        tree.close(&mut w);
+        return json.error("Folder not found. Refresh the project.");
+    }
+    let mut out = mem.new(4096);
+    mem.put(&mut out,"{\"dir\":");
+    mem.put(&mut out,json.quote(dir));
+    mem.put(&mut out,",\"dirs\":[");
+    let limit: usize = 2000;
+    let mut seen: usize = 0;
+    let mut sent: usize = 0;
+    let mut i: usize = 0;
+    while i < tree.dir_count(&mut w) {
+        if seen >= offset && sent < limit {
+            if sent != 0 { mem.push(&mut out,44); }
+            let name = tree.dir_name(&mut w,i);
+            mem.quoted(&mut out,name,mem.length(name));
+            sent += 1;
+        }
+        seen += 1;
+        i += 1;
+    }
+    mem.put(&mut out,"],\"files\":[");
+    let first = sent;
+    i = 0;
+    while i < tree.count(&mut w) {
+        if seen >= offset && sent < limit {
+            if sent != first { mem.push(&mut out,44); }
+            let name = tree.file_name(&mut w,i);
+            mem.quoted(&mut out,name,mem.length(name));
+            sent += 1;
+        }
+        seen += 1;
+        i += 1;
+    }
+    mem.put(&mut out,"],\"next\":");
+    if offset + sent < seen { mem.number(&mut out,offset + sent); } else { mem.put(&mut out,"null"); }
+    mem.push(&mut out,125);
+    tree.close(&mut w);
+    mem.text(&mut out)
 }
 
 // Keep the original lower-case SHA-256 revisions over exact on-disk bytes.
@@ -137,6 +194,7 @@ fn request(op: &str, req: &str) -> &str {
     }
     let root = sys.env("BS_PROJECT");
     if str_eq(op,"info") || str_eq(op,"refresh") { return info(root); }
+    if str_eq(op,"list") { return list(root,req); }
     let path = json.get(req,"path");
     if !files.valid(path) { return json.error("Choose a supported source file inside the project"); }
     if str_eq(op,"read") { return read(root,path); }

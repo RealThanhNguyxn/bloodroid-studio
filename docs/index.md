@@ -52,9 +52,11 @@ or schemas or implement the full XML specification.
 `search` finds non-overlapping, single-line literal matches. ASCII letters
 ignore case and other characters match exactly. An unsaved buffer, even an
 empty one, overrides the file on disk for a discovered workspace path.
-The worker scans up to 8 MiB and returns up to 200 hits with line previews
-of at most 200 Unicode characters. It counts files that could not be read
-or exceeded the byte budget in `skipped`.
+The worker returns up to 200 hits with line previews of at most 200 Unicode
+characters and counts files that could not be read in `skipped`. Files are
+streamed through one buffer in project order. A request that runs longer
+than its time slice returns `next`. Repeat the request with that value as
+`cursor` and the number of hits so far as `found` to continue.
 
 ## Android resource navigation and lint
 
@@ -91,22 +93,45 @@ its scope. A dependency can supply a name reported as unresolved. Kotlin
 string templates, import aliases and data binding expressions are not
 evaluated. Use the Android build for authoritative validation.
 
-## Incremental work
+## Large projects
 
-The worker uses the workspace file traversal, which skips symlinks and common
-output directories. Both project operations enforce a 10,000-file limit.
-Each index request compares the project root, ordered paths and source file
-stamps with a snapshot in `BS_SESSION/analysis-v1`. The workspace collects
-file identity, size, modification time and change time during traversal.
-An unchanged manifest allows reuse of the entire JSON response without
-parsing individual file records.
+No operation is limited by the number of files. The workspace walk lists one
+folder at a time in byte order: files first, then subfolders. It skips
+symlinks, hidden folders, `build`, `node_modules`, `dist` and `__pycache__`.
+Outside a `src` folder it also leaves out `out`, `target`, `bin`, `obj`,
+`captures`, `Pods`, `DerivedData` and `venv`. A `.bloodroidignore` file in
+the project root lists further folder names or project-relative paths, one
+per line. A line starting with `!` lists a folder again.
 
-After a save, only changed sources need rescanning. The worker relinks cached
-declarations and references so a change in one file updates diagnostics in
-other files. Adding or removing files can also trigger rescans of entries
-whose traversal positions shifted. The snapshot contains the manifest,
-extracted records and result, with no source buffers. The worker writes it
-atomically when it fits within 16 MiB. A missing cache triggers a full scan.
+The index is stored in `BS_DATA/index/<project hash>` and survives restarts.
+It holds one record per folder with each file's stamp (identity, size,
+modification and change time), its resource facts and its declarations. It
+never holds source text. A pass compares stamps and reads only files that
+changed, appeared or moved. Records of deleted folders are removed. The
+project-wide results are then relinked from the records in two streaming
+passes, so a change in one file updates diagnostics in other files.
+
+Each `index` request does a bounded step. A step ends after 250 ms or when
+the worker reaches 96 MiB, and saves a cursor. Until the pass is complete
+the response carries `"pending": {"phase", "files", "total"}` next to the
+previous result. Send `"progress": true` to receive the progress alone.
+Studio repeats the request in the background and shows the progress in the
+status bar, so a project can be edited while it is indexed. A project of
+ordinary size completes in the first request. Two windows on one project
+share the store, and a lock keeps a single pass running. The other window
+receives `"busy": true` in `pending` and asks again after a pause.
+
+A complete response holds at most 5,000 symbols and 2,000 diagnostics. When
+more exist it adds `"truncated": true` and the `total` counts. `index` with
+a `query` returns up to 300 resource symbols whose name contains it.
+
+Java and Kotlin actions scan the whole project in memory while its sources
+fit in 8 MiB and 10,000 files. Beyond that they read the open documents in
+full and load other declarations from the index by package: the package of
+the document, its imports and its qualified names. Import suggestions and
+the symbol list come from a sorted list of top-level declarations.
+References and rename then read every source that mentions the name. These
+results reflect the last completed index pass for files that are not open.
 
 ## Local measurements
 
