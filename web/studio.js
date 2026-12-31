@@ -147,7 +147,8 @@ async function reindex() {
       if (next.pending.busy) await new Promise(done => setTimeout(done,500))
     }
   } catch (error) {
-    if (id === scan) indexing()
+    if (id !== scan || key !== project.key) return
+    indexing()
     throw error
   }
 }
