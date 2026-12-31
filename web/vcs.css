@@ -1,0 +1,30 @@
+dialog.vcs{width:min(96vw,1080px);overflow:hidden;background:var(--surface)}
+.vcs .heading .truncate{color:var(--accent);margin-left:8px;max-width:55%}
+.vcs-body{display:flex;flex-direction:column;max-height:calc(94vh - 105px);overflow:auto}
+.vcs-body[inert]{opacity:.65}
+.vcs-layout{display:grid;grid-template-columns:clamp(205px,28%,325px) minmax(0,1fr);height:min(63vh,640px);min-height:0}
+.vcs-list,.vcs-patch,.vcs-review{overflow:auto;scrollbar-width:thin}
+.vcs-list{padding:6px;border-right:1px solid var(--border)}
+.vcs-list strong,.vcs-detail>strong{display:block;padding:10px;font-size:12px;color:var(--accent);overflow-wrap:anywhere}
+.vcs-list button{width:100%;justify-content:flex-start;font-size:12px;text-align:left}
+.vcs-list small{width:68px;flex:none;white-space:normal}
+.vcs-list button span,.vcs-review li,.vcs-review code,.vcs-detail>strong{white-space:pre-wrap;overflow-wrap:anywhere;unicode-bidi:plaintext}
+.vcs-list button.active{background:#303b57}
+.vcs-detail{display:flex;flex-direction:column;background:var(--bg);min-width:0;overflow:auto}
+.vcs-detail>strong{max-height:24%;overflow:auto;flex:none;user-select:text}
+.vcs-patch{flex:1;user-select:text;white-space:pre;word-break:normal;tab-size:4;margin:0;font-variant-ligatures:none}
+.vcs-line{display:grid;grid-template-columns:6ch 6ch 1fr;width:max-content;min-width:100%;padding-right:1em}
+.vcs-line span:nth-child(-n+2){text-align:right;padding-right:1ch;color:var(--muted);user-select:none;border-right:1px solid var(--border)}
+.vcs-line span:last-child{padding-left:1ch;unicode-bidi:isolate}
+.vcs-line.meta{color:var(--muted)}
+.vcs-line.hunk{background:#27304a;color:#afc0ff}
+.vcs-line.added{background:#18372e;color:#a7f3cf}
+.vcs-line.removed{background:#43252e;color:#ffc1c8}
+.vcs-review{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:20px;max-width:100%;user-select:text}
+.vcs-review p{margin:0 0 6px;max-width:70ch}
+.vcs-review ul{padding-left:20px;margin:0;overflow:auto;width:100%}
+.vcs-review code{color:var(--accent);max-width:100%}
+.vcs-bar,.vcs-note{border-top:1px solid var(--border);padding:10px 14px}
+.vcs-bar{justify-content:flex-end;flex:none}
+.vcs-bar input{flex:1}
+.vcs-note{font-size:12px;color:var(--muted);overflow-wrap:anywhere;user-select:text}

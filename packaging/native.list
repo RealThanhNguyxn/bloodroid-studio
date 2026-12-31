@@ -10,3 +10,6 @@ native/guest
 guest/image
 guest/provision
 guest/runner
+native/diagnostics
+native/terminal
+native/vcs

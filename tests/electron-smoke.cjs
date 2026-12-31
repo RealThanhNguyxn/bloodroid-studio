@@ -17,6 +17,11 @@ fs.mkdirSync(path.join(root, 'build'))
 fs.writeFileSync(path.join(root, 'build/router'), `#!/usr/bin/env node
 const fs = require('node:fs')
 const request = JSON.parse(fs.readFileSync(0, 'utf8'))
+if (process.argv[2] === 'info' && !request.greeting) {
+  const identity = JSON.stringify({root:process.cwd(),key:'a'.repeat(32)})
+  fs.writeFileSync(process.env.BS_SESSION + '/project.json', identity)
+  return console.log(identity)
+}
 if (process.argv[2] === 'mirror') {
   process.stdout.write(Buffer.from([0,0,0,4,1,0,144,1,0,0,128,255,2]))
   setTimeout(() => {}, 60000)
@@ -25,15 +30,23 @@ if (process.argv[2] === 'mirror') {
 if (process.argv[2] === 'shutdown') fs.writeFileSync('shutdown', process.env.BS_SESSION)
 console.log(JSON.stringify({argv:process.argv.slice(2),request}))
 `, { mode: 0o755 })
+const terminal = path.resolve(__dirname, '../build/terminal')
+if (fs.existsSync(terminal)) fs.copyFileSync(terminal, path.join(root,'build/terminal'))
 const selections = ['/tmp/Second project', null]
 dialog.showOpenDialog = async (...args) => {
   assert.deepEqual(args.at(-1).properties, ['openDirectory'])
   const file = selections.shift()
   return { canceled: !file, filePaths: file ? [file] : [] }
 }
-let prompts = 0
+let prompts = 0, confirmations = 0
 dialog.showMessageBox = async (win, options) => {
   assert.ok(win.isVisible())
+  if (options.buttons[1] === 'Open Terminal') {
+    assert.ok(options.detail.endsWith(fs.realpathSync(root)))
+    assert.equal(options.cancelId, 0)
+    assert.equal(options.defaultId, 0)
+    return { response: confirmations++ }
+  }
   assert.deepEqual(options.buttons, ['Keep Editing', 'Discard Changes'])
   assert.equal(options.defaultId, 0)
   assert.equal(options.cancelId, 0)
@@ -67,7 +80,8 @@ app.once('browser-window-created', async (_event, win) => {
             info, denied, selected, canceled, blocked, popup]
   })()`)
   assert.deepEqual(result, ['app://studio/index.html', 'undefined', 'undefined',
-    ['chooseDirectory', 'mirrorRead', 'mirrorStart', 'mirrorStop', 'platform', 'request'], {argv:['info'],request:{greeting:'Hello 🧋'}},
+    ['chooseDirectory', 'mirrorRead', 'mirrorStart', 'mirrorStop', 'platform', 'request',
+      'terminalRead', 'terminalResize', 'terminalStart', 'terminalStop', 'terminalWrite'], {argv:['info'],request:{greeting:'Hello 🧋'}},
     true, '/tmp/Second project', null, true, true])
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(web.getURL(), 'app://studio/index.html')
@@ -81,13 +95,35 @@ app.once('browser-window-created', async (_event, win) => {
   await assert.rejects(web.executeJavaScript(`bloodroid.mirrorRead(${id})`), /closed/)
   await assert.rejects(web.executeJavaScript(start), /unavailable/)
   win.show()
+  const shell = "bloodroid.terminalStart({key:'a'.repeat(32)})"
+  await assert.rejects(web.executeJavaScript(shell), /cancelled/)
+  assert.equal(confirmations, 1)
+  if (fs.existsSync(terminal)) {
+    const output = await web.executeJavaScript(`(async () => {
+      const id = await ${shell}
+      try {
+        let prompt = ''
+        while (!prompt.includes('$ ')) prompt += await bloodroid.terminalRead(id)
+        await bloodroid.terminalResize(id, 90, 27)
+        await bloodroid.terminalWrite(id, 'stty size; pwd\\n')
+        let output = ''
+        while (!output.includes('27 90') || !output.includes('bloodroid-desktop-')) {
+          output += await bloodroid.terminalRead(id)
+        }
+        return output
+      } finally { await bloodroid.terminalStop(id) }
+    })()`)
+    assert.ok(output.includes(fs.realpathSync(root)))
+    console.log('Blood PTY smoke test passed')
+  }
   // A different window with the same preload cannot invoke this window's IPC.
   const other = new BrowserWindow({show:false, webPreferences: {
     sandbox:true, contextIsolation:true, preload:path.resolve(__dirname, '../electron/preload.cjs')
   }})
   await other.loadURL('about:blank')
   try {
-    await assert.rejects(other.webContents.executeJavaScript(start), /unavailable/)
+    await assert.rejects(other.webContents.executeJavaScript(start), /Untrusted/)
+    await assert.rejects(other.webContents.executeJavaScript(shell), /Untrusted/)
     await assert.rejects(other.webContents.executeJavaScript('bloodroid.mirrorRead(1)'), /Untrusted/)
     assert.equal(await other.webContents.executeJavaScript('bloodroid.chooseDirectory()'), null)
     await assert.rejects(other.webContents.executeJavaScript("bloodroid.request('info')"), /Untrusted/)

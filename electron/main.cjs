@@ -86,30 +86,54 @@ function restrictWindow(win) {
     return !win.isDestroyed() && event.sender === web && frame &&
       frame === web.mainFrame && frame.url === page
   }
-  ipcMain.handle('bloodroid:request', async (event, op, args) => {
-    if (!trusted(event)) return { error: 'Untrusted Studio window' }
-    try {
-      return await host.request(op, args)
-    } catch (error) {
-      return { error: error.message }
-    }
-  })
+  function bind(name, handler) {
+    ipcMain.handle('bloodroid:' + name, async (event, ...args) => {
+      if (!trusted(event)) return { error: 'Untrusted Studio window' }
+      try {
+        return await handler(...args)
+      } catch (error) {
+        return { error: error.message }
+      }
+    })
+  }
+  const visible = () => !win.isDestroyed() && win.isVisible() && !win.isMinimized()
   const stopMirror = () => host.mirrorStop()
+  function disconnect() {
+    stopMirror()
+    host.terminalStop()
+  }
   win.on('hide', stopMirror)
   win.on('minimize', stopMirror)
-  web.on('did-start-navigation', stopMirror)
-  web.on('render-process-gone', stopMirror)
-  web.on('destroyed', stopMirror)
-  ipcMain.handle('bloodroid:mirror-start', (event, args) => {
-    if (!trusted(event) || !win.isVisible() || win.isMinimized()) throw new Error('Mirror unavailable')
+  web.on('did-start-navigation', disconnect)
+  web.on('render-process-gone', disconnect)
+  web.on('destroyed', disconnect)
+  bind('request', host.request)
+  bind('mirror-start', args => {
+    if (!visible()) throw new Error('Mirror unavailable')
     return host.mirrorStart(args)
   })
-  ipcMain.handle('bloodroid:mirror-read', (event, id) => {
-    if (!trusted(event)) throw new Error('Untrusted Studio window')
-    return host.mirrorRead(id).catch(error => ({ error: error.message }))
+  bind('mirror-read', host.mirrorRead)
+  bind('mirror-stop', id => {
+    if (Number.isSafeInteger(id)) return host.mirrorStop(id)
   })
-  ipcMain.handle('bloodroid:mirror-stop', (event, id) => {
-    if (trusted(event) && Number.isSafeInteger(id)) return host.mirrorStop(id)
+  bind('terminal-start', args => {
+    if (!visible()) throw new Error('Terminal unavailable')
+    return host.terminalStart(args, async root => {
+      if (!visible()) return false
+      const {response} = await dialog.showMessageBox(win, {
+        type: 'warning', title: 'Bloodroid Studio',
+        message: 'Open a local terminal in this project?',
+        detail: 'Commands run with your account permissions. Only continue if you trust this project.\n\n' + root,
+        buttons: ['Cancel', 'Open Terminal'], defaultId: 0, cancelId: 0
+      })
+      return response === 1 && visible()
+    })
+  })
+  bind('terminal-read', host.terminalRead)
+  bind('terminal-write', host.terminalWrite)
+  bind('terminal-resize', host.terminalResize)
+  bind('terminal-stop', id => {
+    if (Number.isSafeInteger(id)) return host.terminalStop(id)
   })
   let selecting = false
   ipcMain.handle('bloodroid:choose-directory', async event => {

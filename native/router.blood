@@ -50,6 +50,10 @@ fn export_tool(env: &str, name: &str) {
 }
 
 fn configure() -> &str {
+    // Only the tools worker may select compiler and standard library jars.
+    if !sys.setenv("BS_KOTLIN_CP", "") || !sys.setenv("BS_KOTLIN_STDLIB", "") {
+        return json.error("Cannot reset Kotlin tools");
+    }
     let env = call("tools", "env", "{}");
     if failed(env) { return env; }
     // Never apply arbitrary environment keys returned by a subprocess.
@@ -244,7 +248,7 @@ fn scoped(op: &str, req: &str) -> &str {
         }
         return call("workspace", op, req);
     }
-    if str_eq(op, "analyze") || str_eq(op, "index") || str_eq(op, "search") {
+    if str_eq(op, "analyze") || str_eq(op, "index") || str_eq(op, "search") || str_eq(op, "code") {
         if str_eq(op, "analyze") && str_len(json.get(req, "text")) > 524288 {
             return json.error("Document exceeds 512 KiB");
         }
@@ -268,12 +272,17 @@ fn scoped(op: &str, req: &str) -> &str {
         sys.replace_worker(sys.join(sys.env("BS_BIN"), "device"), "mirror", serial);
         return json.error("Could not launch the device worker");
     }
-    if str_eq(op, "wireless") {
+    if str_eq(op, "vcs") || str_eq(op, "diagnostics") || str_eq(op, "wireless") {
         if !json.boolval(req, "trust") { return json.error("Explicit confirmation required"); }
-        if str_len(req) > 512 { return json.error("Invalid wireless request"); }
+        if str_eq(op, "vcs") { return call("vcs", op, req); }
+        if str_eq(op, "wireless") && str_len(req) > 512 { return json.error("Invalid wireless request"); }
+        if str_eq(op, "diagnostics") && str_len(json.get(req, "text")) > 524288 {
+            return json.error("Document exceeds 512 KiB");
+        }
         let env = configure();
         if failed(env) { return env; }
-        return call("device", op, req);
+        if str_eq(op, "wireless") { return call("device", op, req); }
+        return call("diagnostics", op, req);
     }
     if str_eq(op, "profileSample") {
         let env = configure();

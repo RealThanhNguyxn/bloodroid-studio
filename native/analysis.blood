@@ -9,6 +9,13 @@ mod project_index;
 mod coordinates;
 mod lexer;
 mod xml_check;
+mod compose;
+mod code_scan;
+mod code_model;
+mod code_index;
+mod code_resolve;
+mod code_navigation;
+mod code_actions;
 
 fn token_kind(kind: usize) -> &str {
     if kind == 1 { return "keyword"; }
@@ -95,7 +102,12 @@ fn analyze(path: &str, text: &str) -> &str {
     out.push_str(errors.as_str());
     out.push_str("],\"symbols\":[");
     out.push_str(symbols.as_str());
-    out.push_str("]}");
+    out.push(']');
+    if path.ends_with(".kt") {
+        out.push_str(",\"compose\":");
+        out.push_str(compose.preview(text));
+    }
+    out.push('}');
     out.as_str()
 }
 
@@ -105,6 +117,7 @@ fn dispatch(op: &str, request: &str) -> &str {
     if str_len(root) == 0 { return json.error("Open a project first"); }
     if str_eq(op, "search") { return project_search.search(root, request); }
     if str_eq(op, "index") { return project_index.index(root); }
+    if str_eq(op, "code") { return code_actions.run(root, request); }
     json.error("Unknown analysis operation")
 }
 

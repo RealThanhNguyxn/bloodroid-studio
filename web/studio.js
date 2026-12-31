@@ -1,9 +1,12 @@
 import {createSetup} from './setup.js'
 import {createEditor} from './editor.js'
-import {renderPreview} from './preview.js'
 import {icon} from './icons.js'
+import {renderPreview,renderComposePreview} from './preview.js'
+import {createIntelligence} from './intelligence.js'
 import {createProfiler} from './profiler.js'
 import {createWireless} from './wireless.js'
+import {createTerminal} from './terminal.js'
+import {createVcs} from './vcs.js'
 import {openMirror} from './mirror.js'
 
 const $ = id => document.getElementById(id)
@@ -12,7 +15,7 @@ const mac = window.bloodroid?.platform==='darwin'
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
 const tabs = new Map(), folded = new Set(), resources = new Map()
-let project, current, layout, panel = 'Project', tool, trusted, running
+let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
 let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve()
@@ -55,9 +58,11 @@ async function api(op, args = {}) {
 const setup = createSetup({$,api,node,button,onChange:()=> { if (project?.root) refreshDevices() }})
 const editor = createEditor($('editor'), {
   onChange(text) {
+    const wasDirty = dirty(current)
     current.text = text
-    drawTabs()
+    if (dirty(current) !== wasDirty) drawTabs()
     scheduleAnalysis(current)
+    intelligence.changed(current)
     status(modified().length?'Unsaved changes':'Saved')
     if (current.path.endsWith('.xml')) preview()
   },
@@ -67,6 +72,23 @@ const editor = createEditor($('editor'), {
   },
   onSave() { saveAll([current]) }
 })
+function requestTrust(callback) {
+  if (trusted || compilerTrusted) return callback()
+  const key = project.key
+  ask('Allow compiler checks?', 'Trust and check', [], () => {
+    if (project.key !== key) return
+    compilerTrusted = true
+    return callback()
+  }, 'Check the active Java or Kotlin file with local compilers while editing '+project.root+'? Project builds require separate approval. Trust expires when you switch projects or quit.')
+}
+const intelligence = createIntelligence({
+  editor,api,tabs,getCurrent:()=>current,getProject:()=>project,openFile,drawTabs,
+  problems,preview,analyze,status,warn,isTrusted:()=>!!(trusted || compilerTrusted),requestTrust
+})
+$('codeActions').onclick = () => intelligence.action('actions')
+const terminal = createTerminal({node,button,warn,getProject:()=>project})
+const vcs = createVcs({api,node,button,project:()=>project})
+$('git').onclick = () => vcs.open()
 function dirty(file) { return file.text !== file.saved }
 function modified() { return [...tabs.values()].filter(dirty) }
 function scheduleAnalysis(file) {
@@ -79,12 +101,18 @@ async function analyze(file) {
   const info = await api('analyze',{path,text})
   if (tabs.get(path) !== file || file.text !== text) return
   file.info = info
-  if (file === current) editor.setAnalysis(info)
+  if (file === current) {
+    editor.setAnalysis(info)
+    if (path.endsWith('.kt')) preview()
+  }
   problems()
   if (panel === 'Symbols') drawList()
 }
 function problems() {
   const errors = [...index.diagnostics]
+  for (const file of tabs.values()) {
+    for (const d of intelligence.diagnostics(file.path) || []) errors.push({...d,path:file.path})
+  }
   for (const file of tabs.values()) for (const d of file.info?.diagnostics || []) {
     errors.push({...d,path:file.path})
   }
@@ -123,8 +151,10 @@ async function openFile(path, line, column, length) {
     if (current) current.view = editor.getViewState()
     current = file
     editor.setText(file.text,path,file.view)
+    intelligence.changed(file)
     if (file.info) editor.setAnalysis(file.info)
     analyze(file)
+    preview()
   }
   if (line) editor.goTo(line,column,column+(length || 0))
   if (layouts().includes(path)) {
@@ -171,6 +201,7 @@ function closeTab(file) {
 }
 function blank() {
   current = null
+  intelligence.changed(null)
   $('editor').hidden = true
   $('empty').hidden = false
   $('crumbs').textContent = $('language').textContent = ''
@@ -186,14 +217,37 @@ async function saveAll(files = modified()) {
 }
 async function saveBatch(key,files) {
   if (key !== project.key) return
-  for (const file of files.filter(Boolean)) {
-    if (tabs.get(file.path) !== file || !dirty(file)) continue
-    const {path,text,revision,eol} = file
-    const saved = await api('save',{path,revision,text:text.replaceAll('\n',eol)})
-    if (key !== project.key) return
-    file.revision = saved.revision
-    file.saved = text
-    resources.set(path,text)
+  const batch = files.filter(f=>f && tabs.get(f.path)===f && dirty(f))
+    .map(file=>({file,path:file.path,text:file.text,revision:file.revision}))
+  let count = 0, target
+  try {
+    // Check the entire batch before writing. Workspace.save checks revisions
+    // again under its writer lock to catch races after this read.
+    if (batch.length > 1) for (const {path,revision} of batch) {
+      target = path
+      if (project.key !== key) return
+      if ((await api('read',{path})).revision !== revision) {
+        throw new Error('Changed on disk. Review your edits before saving again.')
+      }
+    }
+    for (const {file,path,text,revision} of batch) {
+      target = path
+      if (project.key !== key) return
+      if (tabs.get(path) !== file || file.text !== text) throw new Error('Tab changed during save. Retry.')
+      const saved = await api('save',{path,revision,text:text.replaceAll('\n',file.eol)})
+      if (project.key !== key) return
+      file.revision = saved.revision
+      file.saved = text
+      if (path.endsWith('.xml')) resources.set(path,text)
+      count++
+    }
+  } catch (err) {
+    if (project.key !== key) return
+    drawTabs()
+    if (count) reindex()
+    const message = 'Saved '+count+' of '+batch.length+' files. '+target+' — '+err.message
+    status(message)
+    throw new Error(message)
   }
   drawTabs()
   status(modified().length?'Unsaved changes':'Saved')
@@ -265,6 +319,19 @@ function drawList() {
     const results = [...symbols,...index.symbols.filter(s => project.files.includes(s.path))]
       .filter(s => s.name.toLowerCase().includes(q.toLowerCase()))
     list.append(hint('Current file & Android resources'),...results.slice(0,300).map(hit))
+    if ($('side').hidden || results.length >= 300) return
+    const key = project.key
+    searchTimer = setTimeout(async () => {
+      const edits = Object.fromEntries(modified().filter(f=>/\.(java|kt)$/.test(f.path)).map(f=>[f.path,f.text]))
+      try {
+        const {symbols} = await api('code',{action:'symbols',edits})
+        if (id !== lookup || key !== project.key) return
+        const matches = symbols.filter(s => s.path !== current?.path && s.name.toLowerCase().includes(q.toLowerCase()))
+        if (matches.length) list.append(hint('Project declarations'),...matches.slice(0,300-results.length).map(hit))
+      } catch (error) {
+        if (id === lookup && key === project.key) list.append(hint(error.message))
+      }
+    },120)
   }
   if (panel === 'Search') {
     if (!q) return list.append(hint('Search project files, including unsaved tabs.'))
@@ -301,11 +368,15 @@ $('togglePreview').onclick = $('hidePreview').onclick = () => showPreview($('des
 $('layout').onchange = () => openFile($('layout').value)
 function preview() {
   if ($('design').hidden) return
-  if (!layout) return $('preview').replaceChildren(hint('Open an Android project with a res/layout XML file.'))
+  const compose = current?.info?.compose
+  $('designTitle').textContent = compose?'Compose preview':'Layout preview'
+  $('layout').hidden = !!compose || !layout
+  if (!compose && !layout) return $('preview').replaceChildren(hint('Open a Compose source file or an Android XML layout.'))
   const values = Object.create(null)
   for (const [path,saved] of resources) {
     const xml = tabs.get(path)?.text ?? saved
     if (path.includes('/drawable/')) values['@drawable/'+basename(path).slice(0,-4)] = xml
+    if (path.includes('/layout/')) values['@layout/'+basename(path).slice(0,-4)] = xml
     if (!path.includes('/values/')) continue
     const doc = new DOMParser().parseFromString(xml,'application/xml')
     for (const child of doc.documentElement.children) {
@@ -316,7 +387,8 @@ function preview() {
       } else values[key] = child.textContent
     }
   }
-  renderPreview($('preview'),tabs.get(layout)?.text ?? resources.get(layout) ?? '',values)
+  if (compose) renderComposePreview($('preview'),compose,values)
+  else renderPreview($('preview'),tabs.get(layout)?.text ?? resources.get(layout) ?? '',values)
 }
 async function refresh() {
   const key = project.key
@@ -325,12 +397,12 @@ async function refresh() {
   project = info
   drawList()
   reindex()
-  const paths = project.files.filter(p=>/res\/(values|drawable)\/.*\.xml$/.test(p)).slice(0,100)
+  const paths = project.files.filter(p=>/res\/(values|drawable|layout)\/.*\.xml$/.test(p)).slice(0,100)
   const options = layouts()
   layout = options.includes(layout)?layout:options[0]
   $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
   $('layout').value = layout || ''
-  if (layout) paths.push(layout)
+  if (layout && !paths.includes(layout)) paths.push(layout)
   const reads = await Promise.allSettled(paths.map(async p=>[p,(await api('read',{path:p})).text]))
   if (key !== project.key) return
   resources.clear()
@@ -401,6 +473,9 @@ $('save').onclick = () => saveAll([current])
 $('saveAll').onclick = () => saveAll()
 $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
 async function loadProject(info) {
+  intelligence.reset()
+  terminal.reset()
+  vcs.reset()
   ++generation
   ++scan
   clearTimeout(analysisTimer)
@@ -413,7 +488,7 @@ async function loadProject(info) {
   document.body.classList.toggle('starting',!info.root)
   if (!info.root) return setup.welcome()
   refreshDevices()
-  trusted = false
+  trusted = compilerTrusted = false
   tabs.clear()
   resources.clear()
   folded.clear()
@@ -427,7 +502,7 @@ async function loadProject(info) {
   $('project').title = project.root
   document.title = project.name+' — Bloodroid Studio'
   showSide('Project')
-  showPreview(!!layouts().length && innerWidth > 950)
+  showPreview((!!layouts().length || info.files.some(p=>p.endsWith('.kt'))) && innerWidth > 950)
   await refresh()
   if (project.key !== info.key) return
   const main = project.files.find(p=>/MainActivity\.(java|kt)$/.test(p))
@@ -520,6 +595,7 @@ function showTool(name) {
   $('collapse').replaceChildren(icon(tool?'down':'up'))
   for (const b of all('[data-tool]')) b.classList.toggle('active',b.dataset.tool === tool)
   if (!tool) return
+  if (tool === 'Terminal') return terminal.mount(output)
   if (tool === 'Problems') return problems()
   if (tool === 'Profiler') return profiler.mount(output)
   const actions = node('div','','actions')
@@ -634,10 +710,12 @@ async function execute(action,avd,emulatorSerial) {
       return setup.open(kotlin ? 'kotlin' : 'java')
     }
   }
+  const buildKey = project.key
   if (build && !trusted) return ask('Trust this project?', 'Trust & '+action, [],() => {
+    if (project.key !== buildKey) return
     trusted = true
     execute(action,avd)
-  }, 'Building may access the network and execute scripts in '+project.root+'. Only continue if you trust this project. This choice lasts until you switch projects or close Studio.')
+  }, 'Building may access the network and execute scripts in '+project.root+'. Trust also allows compiler checks while editing. This choice lasts until you switch projects or close Studio.')
   const emulator = ['emulator','emulator-connect','emulator-stop'].includes(action)
   const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug'})[action] || 'Build'
   if (['run','stop','debug','apply'].includes(action)) stopDebugPolling()
@@ -646,6 +724,7 @@ async function execute(action,avd,emulatorSerial) {
   for (const b of all('[data-action]')) b.disabled = true
   try {
     if (build) await saveAll()
+    if (project.key !== buildKey) return
     status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
     showTool(destination)
