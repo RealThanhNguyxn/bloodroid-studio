@@ -16,6 +16,26 @@ A source edit can produce an identical APK. Apply can preserve the running
 app in that case. An edit that produces new code or resources can lose
 in-memory state. Save any important state before applying changes.
 
+## Apply on save
+
+Turn on **Apply on save** beside the Apply button to run Apply after each
+successful save in Studio. It is off by default, needs a selected device and
+asks for build trust if you have not granted it. It turns off when you switch
+projects or close Studio.
+
+- Each Apply builds the files on disk. Saving one tab leaves other edited tabs
+  unsaved. Use **Save all** for a change that spans several files.
+- Saves made during a build or another device task share one Apply afterward.
+- A failed build opens the Build panel. Otherwise the open panel stays put.
+- Apply closes the debugger, so saves made while debugging share one Apply when
+  the session ends. Choosing **Stop** leaves the app closed and skips it.
+- If the selected device disconnects, Studio saves the file and asks you to
+  choose a device again.
+
+This is not hot reload. The table above still decides whether the app keeps
+running, and an edit that changes the APK can restart it. Files changed by
+other editors do not trigger Apply.
+
 ## How Studio checks an installation
 
 The builder fingerprints the APK before and after signature verification and
@@ -58,6 +78,8 @@ own private ADB server.
 
 After building the native workers, run
 `node --test tests/p23-deploy.test.cjs tests/native-device.test.cjs tests/native-deploy.test.cjs`.
+With Playwright Core and Chromium installed, `node --test tests/apply-on-save.test.cjs`
+checks when a save starts an Apply.
 Set `BS_APK=1` with Android build tools and a JDK installed to include the real
 signature, cache and damaged-output checks. For a guest smoke test, run a
 timer app, tap Start and select Apply without edits. Check that the timer
