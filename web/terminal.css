@@ -1,0 +1,7 @@
+.local-terminal{display:flex;flex-direction:column;height:100%;gap:6px}
+.local-terminal .actions{flex-wrap:wrap;gap:10px}
+.local-terminal button{padding:4px 10px;font-size:12px}
+.local-terminal pre{flex:1;position:relative;margin:0;min-height:0;overflow:auto;scrollbar-gutter:stable;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/18px ui-monospace,"SFMono-Regular",Consolas,monospace;font-variant-ligatures:none;user-select:text;cursor:text}
+.local-terminal pre:focus{outline:1px solid var(--border);outline-offset:2px}
+.local-terminal .terminal-measure{position:absolute;top:0;left:0;visibility:hidden}
+.local-terminal pre:focus .terminal-caret{border-left:2px solid var(--green);margin-right:-2px}

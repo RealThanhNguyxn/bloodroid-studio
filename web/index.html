@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="/mirror.css">
 <link rel="stylesheet" href="/profiler.css">
 <link rel="stylesheet" href="/wireless.css">
+<link rel="stylesheet" href="/terminal.css">
+<link rel="stylesheet" href="/vcs.css">
 <script type="module" src="/studio.js"></script>
 </head>
 <body class="starting">
@@ -54,6 +56,7 @@
     <button id="openProject"><i data-i="folder"></i>Open project</button>
     <button id="newFile"><i data-i="file"></i>New file</button>
     <button id="saveAll"><i data-i="save"></i>Save all</button>
+    <button id="git"><i data-i="git"></i>Git changes</button>
   </section>
   <span class="spacer"></span>
   <button id="openSetup" title="Studio setup"><i data-i="setup"></i></button>
@@ -85,7 +88,10 @@
   </aside>
   <section id="work">
     <div id="tabs"></div>
-    <div id="crumbs"></div>
+    <div class="editor-strip">
+      <div id="crumbs"></div>
+      <button id="codeActions" title="Code actions">Code <i data-i="down"></i></button>
+    </div>
     <div id="editor"></div>
     <div id="empty" hidden>
       <img src="/mark.svg" width="58" alt=""><h2>Bloodroid Studio</h2>
@@ -105,7 +111,7 @@
     </div>
   </aside>
   <aside id="design">
-    <div class="heading"><i data-i="preview"></i><strong>Layout preview</strong><span class="spacer"></span>
+    <div class="heading"><i data-i="preview"></i><strong id="designTitle">Layout preview</strong><span class="spacer"></span>
       <button id="hidePreview" title="Hide preview"><i data-i="x"></i></button>
     </div>
     <select id="layout" aria-label="Preview layout"></select>
@@ -120,6 +126,7 @@
     <button data-tool="Debug"><i data-i="bug"></i>Debug</button>
     <button data-tool="Profiler"><i data-i="pulse"></i>Profiler</button>
     <button data-tool="Devices"><i data-i="phone"></i>Devices</button>
+    <button data-tool="Terminal"><i data-i="terminal"></i>Terminal</button>
     <span class="spacer"></span><button id="collapse" title="Toggle panel"><i data-i="up"></i></button>
   </div>
   <div id="output" hidden></div>

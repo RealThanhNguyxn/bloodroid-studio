@@ -10,6 +10,7 @@ const assets = [
   'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
   'electron/mirror.cjs', 'web/mirror.js', 'web/mirror.css',
   'web/profiler.js', 'web/profiler.css', 'web/wireless.js', 'web/wireless.css',
+  'electron/terminal.cjs', 'web/intelligence.js', 'web/terminal.js', 'web/terminal.css', 'web/vcs.js', 'web/vcs.css',
 ]
 
 function stageApp(root, app, bin, platform = 'linux') {
