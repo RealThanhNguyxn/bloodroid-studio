@@ -104,4 +104,41 @@ browserSuite('Workspace IPC', browserTest => {
     assert.equal(await view.evaluate(el => el.style.color), 'rgb(18, 52, 86)')
     assert.equal(await view.evaluate(el => el.style.backgroundColor), 'rgb(171, 205, 239)')
   })
+
+  browserTest('preview ranks base resources first and skips locale folders', async page => {
+    await page.route('http://workspace.test/**', route => {
+      const file = new URL(route.request().url()).pathname.slice(1)
+      if (!/^[\w.-]+\.(html|css|js|svg)$/.test(file)) return route.fallback()
+      return route.fulfill({path:path.join(app,'web',file)})
+    })
+    await page.addInitScript(() => {
+      const android = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+      // res/ sits at the project root, as when a module's main folder is opened.
+      const texts = {
+        'res/layout/main.xml': `<TextView ${android} android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/title" android:textColor="@color/ink" />`,
+        'res/values-fr/strings.xml': '<resources><string name="title">Titre</string></resources>',
+        'res/values-night/strings.xml': '<resources><string name="title">Night title</string><color name="ink">#123456</color></resources>',
+        'res/values/strings.xml': '<resources><string name="title">Base title</string></resources>',
+      }
+      window.reads = []
+      const project = {name:'Rooted',key:'rooted',root:'/Rooted',files:Object.keys(texts)}
+      window.bloodroid = {platform:'linux', async request(op, args) {
+        switch (op) {
+          case 'info':
+          case 'refresh': return project
+          case 'read': reads.push(args.path); return {text:texts[args.path],revision:'initial'}
+          case 'analyze':
+          case 'index': return {tokens:[],diagnostics:[],symbols:[]}
+          case 'devices': return {devices:[],avds:[],errors:[],virtual:{state:'stopped'}}
+          default: throw Error('Unexpected request '+op)
+        }
+      }}
+    })
+    await page.goto('http://workspace.test/index.html')
+    await page.waitForFunction(() => document.querySelector('#status').textContent === 'Ready')
+    const view = page.locator('#preview [data-view=TextView]')
+    assert.equal(await view.textContent(), 'Base title')
+    assert.equal(await view.evaluate(el => el.style.color), 'rgb(18, 52, 86)')
+    assert.ok(!(await page.evaluate(() => reads)).includes('res/values-fr/strings.xml'))
+  })
 })

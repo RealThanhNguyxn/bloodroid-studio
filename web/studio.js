@@ -14,6 +14,11 @@ const all = selector => document.querySelectorAll(selector)
 const mac = window.bloodroid?.platform==='darwin'
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
+// Resource folder below res/: [, kind, qualifier], such as values-night → values, -night.
+const resDir = path => /(?:^|\/)res\/(drawable|layout|values)([^/]*)\//.exec(path)
+const resRank = path => resDir(path)?.[2].length ?? Infinity
+// Locale folders repeat the base keys, so the default preview does not load them.
+const localized = path => /^-(?!car(-|$))([a-z]{2,3}(-r[A-Za-z0-9]{2,3})?|b\+[^-]+)(-|$)/.test(resDir(path)?.[2] ?? '')
 const tabs = new Map(), folded = new Set(), resources = new Map(), parsedValues = new Map()
 let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running, building
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
@@ -485,11 +490,10 @@ function preview() {
   $('layout').hidden = !!compose || !layout
   if (!compose && !layout) return $('preview').replaceChildren(hint('Open a Compose source file or an Android XML layout.'))
   const values = Object.create(null)
-  const rank = p => { const q = /\/res\/(?:drawable|layout|values)([^/]*)\//.exec(p)?.[1]; return q === undefined ? Infinity : q.length }
-  const entries = [...resources].sort((a,b)=>rank(a[0])-rank(b[0]))
+  const entries = [...resources].sort((a,b)=>(resRank(a[0])-resRank(b[0])) || 0)
   for (const [path,saved] of entries) {
     const xml = tabs.get(path)?.text ?? saved
-    const kind = /\/(drawable|layout|values)[^/]*\//.exec(path)?.[1]
+    const kind = resDir(path)?.[1]
     if (kind === 'drawable') values['@drawable/'+basename(path).slice(0,-4)] ??= xml
     if (kind === 'layout') values['@layout/'+basename(path).slice(0,-4)] ??= xml
     if (kind !== 'values') continue
@@ -527,8 +531,7 @@ async function refresh() {
   adopt(info)
   drawList()
   reindex()
-  const rank = p => /\/res\/(?:values|drawable|layout)([^/]*)\//.exec(p)[1].length
-  const wanted = project.files.filter(p=>/res\/(values|drawable|layout)[^/]*\/.*\.xml$/.test(p)).sort((a,b)=>rank(a)-rank(b)).slice(0,100)
+  const wanted = project.files.filter(p=>p.endsWith('.xml') && resDir(p) && !localized(p)).sort((a,b)=>resRank(a)-resRank(b)).slice(0,100)
   const options = layouts()
   layout = options.includes(layout)?layout:options[0]
   $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
