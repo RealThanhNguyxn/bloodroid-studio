@@ -202,6 +202,25 @@ browserSuite('Wireless QR pairing', check => {
     assert.equal(await page.evaluate(() => localStorage.length+sessionStorage.length),0)
   })
 
+  check('waits while the window is hidden and still expires',async page => {
+    const {button,trust,status,code,scans} = await dialog(page)
+    const hide = value => page.evaluate(value => Object.defineProperty(document,'hidden',{configurable:true,value}),value)
+    await trust.check()
+    await button('Show QR code').click()
+    await code.waitFor()
+    await hide(true)
+    for (let i = 0; i < 5; i++) await page.clock.runFor(1000)
+    assert.equal(await scans(),0)
+    assert.equal(await code.count(),1)
+    await hide(false)
+    await page.clock.runFor(1100)
+    assert.equal(await scans(),1)
+    await hide(true)
+    for (let i = 0; i < 125 && await code.count(); i++) await page.clock.runFor(1000)
+    assert.match(await status.textContent(),/expired/)
+    assert.equal(await scans(),1)
+  })
+
   check('stops looking when trust, mode or dialog changes and when the code expires',async page => {
     await page.setViewportSize({width:320,height:580})
     const {button,trust,status,code,scans} = await dialog(page)
@@ -214,6 +233,7 @@ browserSuite('Wireless QR pairing', check => {
     assert.equal(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth),true)
     await trust.uncheck()
     assert.equal(await code.count(),0)
+    assert.equal(await button('Show QR code').isVisible(),true)
     await show()
     await button('Pair').click()
     assert.equal(await code.count(),0)
@@ -237,8 +257,21 @@ browserSuite('Wireless QR pairing', check => {
     await page.getByRole('button',{name:/QR code$/}).click()
     await page.waitForFunction(() => /type the code/.test(document.querySelector('[role=status]').textContent))
 
+    // Remember that until ADB can look for phones again.
+    const reopen = async () => {
+      await page.keyboard.press('Escape')
+      await page.evaluate(() => wireless.open())
+    }
+    await reopen()
+    assert.equal(await button('Pair').getAttribute('aria-pressed'),'true')
+    await button('Scan QR').click()
+    await page.evaluate(() => { shown = {ok:true,rows:Array(29).fill('1'.repeat(29))} })
+    await show()
+    await reopen()
+    assert.equal(await button('Scan QR').getAttribute('aria-pressed'),'true')
+
     // The phone can finish pairing just as the dialog closes. Show it in Devices.
-    await page.evaluate(() => { shown = {ok:true,rows:Array(29).fill('1'.repeat(29))}; hold = true; reply = {ok:true,serial:''} })
+    await page.evaluate(() => { hold = true; reply = {ok:true,serial:''} })
     await show()
     await page.clock.runFor(1100)
     await page.waitForFunction(() => window.release)

@@ -59,7 +59,8 @@ function drawQr(rows) {
 }
 
 export function createWireless({api, refreshDevices}) {
-  let dialog
+  // Open on Pair after ADB reports that it cannot look for phones.
+  let dialog, discovery = true
   function close() {
     if (!dialog) return
     dialog.querySelector('input[type=password]').value = ''
@@ -115,6 +116,7 @@ export function createWireless({api, refreshDevices}) {
       attempt++
       figure.replaceChildren()
       figure.hidden = true
+      submit.textContent = 'Show QR code'
     }
     async function request(payload) {
       try {
@@ -143,16 +145,19 @@ export function createWireless({api, refreshDevices}) {
       let result = await request({action:'qr', ...code})
       if (!active()) return
       setBusy(false)
+      if (result) discovery = result.reason !== 'discovery'
       if (result?.ok !== true) return explain(result)
       figure.append(drawQr(result.rows))
       figure.hidden = false
       submit.textContent = 'New QR code'
       feedback('Waiting for your phone to scan this code…')
       const end = Date.now() + 120000
+      result = {reason:'waiting'}
       do {
         await delay(1000)
         if (!active()) return
-        result = await request({action:'scan', ...code})
+        // Like the Devices panel, start no work while the window is hidden.
+        if (!document.hidden) result = await request({action:'scan', ...code})
       } while (active() && ['waiting','busy'].includes(result?.reason) && Date.now() < end)
       // Pairing can finish after the dialog closes or another mode opens.
       if (!active()) return result?.ok === true ? refresh() : undefined
@@ -177,7 +182,7 @@ export function createWireless({api, refreshDevices}) {
       codeLabel.hidden = !pair
       code.value = ''
       trust.checked = false
-      submit.textContent = action === 'scan' ? 'Show QR code' : modes[action][0] + ' device'
+      if (action !== 'scan') submit.textContent = modes[action][0] + ' device'
       feedback('')
       focus()
     }
@@ -237,7 +242,7 @@ export function createWireless({api, refreshDevices}) {
       }
       await refresh()
     }
-    select(connection ? 'disconnect' : 'scan')
+    select(connection ? 'disconnect' : discovery ? 'scan' : 'pair')
     panel.showModal()
     focus()
   }

@@ -107,7 +107,7 @@ fn connected(adb: &str, guid: &str) -> &str {
                 return fields[0];
             }
         }
-        WirelessOS.usleep(250000);
+        WirelessOS.usleep(500000);
     }
     ""
 }
@@ -149,7 +149,9 @@ fn show(adb: &str, service: &str, secret: &str) -> &str {
         return failure("discovery");
     }
     let text = json.cat(json.cat("WIFI:T:ADB;S:",service,";P:"),secret,";;");
-    json.cat("{\"ok\":true,\"rows\":",qr.rows(text),"}")
+    let rows = qr.rows(text);
+    if rows.is_empty() { return failure("response"); }
+    json.cat("{\"ok\":true,\"rows\":",rows,"}")
 }
 
 pub fn handle(req: &str, adb: &str) -> &str {
