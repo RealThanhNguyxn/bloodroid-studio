@@ -118,7 +118,9 @@ function problems() {
   for (const file of tabs.values()) for (const d of file.info?.diagnostics || []) {
     errors.push({...d,path:file.path})
   }
-  $('count').textContent = errors.length
+  // A huge project reports its first problems and the total count.
+  const more = index.truncated && index.total.diagnostics > index.diagnostics.length
+  $('count').textContent = more ? errors.length-index.diagnostics.length+index.total.diagnostics : errors.length
   $('count').classList.toggle('red', !!errors.length)
   if (tool === 'Problems') {
     $('output').replaceChildren(...errors.map(hit))

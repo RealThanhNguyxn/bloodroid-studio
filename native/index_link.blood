@@ -249,13 +249,68 @@ fn sweep(s: &mut index_store.Index, dirs: &mem.Buf) {
     mem.release(&mut key);
 }
 
+// Drop the stores of projects whose folder no longer exists, so the disk
+// cache follows the projects in use.
+fn prune(s: &mut index_store.Index) {
+    let own = mem.keep(s.base.p, s.stem - 1);
+    let home = sys.parent(own);
+    let stores = sys.list(home);
+    let mut i: usize = 0;
+    while i < stores.len() {
+        let folder = sys.join(home, stores[i]);
+        i += 1;
+        if str_eq(folder, own) { continue; }
+        let state = sys.read(sys.join(folder, "state"), 65536);
+        let head = "bloodroid-index 2\n";
+        if !state.starts_with(head) { continue; }
+        let p = mem.ptr(state);
+        let n = str_len(state) as usize;
+        let start = str_len(head) as usize;
+        let end = mem.until(p, n, start, 10);
+        if end >= n || end < start + 2 { continue; }
+        let root = json.unquote(sys.slice(state, start, end));
+        if !root.starts_with("/") || sys.exists(root) { continue; }
+        let records = sys.join(folder, "d");
+        let fans = sys.list(records);
+        let mut f: usize = 0;
+        while f < fans.len() {
+            let fan = sys.join(records, fans[f]);
+            let names = sys.list(fan);
+            let mut r: usize = 0;
+            while r < names.len() { sys.remove(sys.join(fan, names[r])); r += 1; }
+            mem.rmdir(fan);
+            f += 1;
+        }
+        mem.rmdir(records);
+        let rest = sys.list(folder);
+        f = 0;
+        while f < rest.len() { sys.remove(sys.join(folder, rest[f])); f += 1; }
+        mem.rmdir(folder);
+    }
+}
+
+// Only declarations outside a class can be imported or opened by name, so
+// members stay in their folder record. The owner is the fourth field.
+fn top_level(row: *mut u8, n: usize) -> bool {
+    let mut i: usize = 0;
+    let mut k: usize = 0;
+    while k < 3 {
+        i = mem.until(row, n, i, 9) + 1;
+        k += 1;
+    }
+    i < n && mem.byte(row, i) == 9
+}
+
 // Rebuild every derived file from the records named in the folder list.
 pub fn link(s: &mut index_store.Index, moved: bool) -> bool {
     let symbol_limit = index_store.setting("BS_INDEX_SYMBOLS", 5000);
     let problem_limit = index_store.setting("BS_INDEX_PROBLEMS", 2000);
     let mut dirs = mem.new(65536);
     mem.load(&mut dirs, index_store.file(s, "dirs"), 1073741824);
-    if moved { sweep(s, &dirs); }
+    if moved {
+        sweep(s, &dirs);
+        prune(s);
+    }
     let mut rec = mem.new(65536);
     let mut dir = mem.new(512);
     let mut row = mem.new(1024);
@@ -345,7 +400,7 @@ pub fn link(s: &mut index_store.Index, moved: bool) -> bool {
                             mem.copy(&mut packages, dq, dn);
                             mem.push(&mut packages, 10);
                         }
-                    } else if pass == 0 && c == 36 {
+                    } else if pass == 0 && c == 36 && top_level(mem.at(p, j + 1), end - j - 1) {
                         mem.copy(&mut names.buf, mem.at(p, j + 1), end - j - 1);
                         mem.put(&mut names.buf, "\t\"");
                         mem.copy(&mut names.buf, mem.at(dq, 1), dn - 2);
@@ -380,6 +435,8 @@ pub fn link(s: &mut index_store.Index, moved: bool) -> bool {
         let mut args: Vec<&str> = Vec.new();
         args.push("/usr/bin/sort");
         args.push("-u");
+        args.push("-S");
+        args.push("32M");
         args.push("-o");
         args.push(target);
         args.push(source);

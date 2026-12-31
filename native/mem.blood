@@ -21,6 +21,7 @@ bridge "C" Mem {
     fn rename(a: *const u8, b: *const u8) -> i32;
     fn unlink(path: *const u8) -> i32;
     fn mkdir(path: *const u8, mode: i32) -> i32;
+    fn rmdir(path: *const u8) -> i32;
 }
 
 pub struct Buf { pub p: *mut u8, pub len: usize, pub cap: usize }
@@ -297,6 +298,7 @@ pub fn flush(fd: i32, p: *mut u8, n: usize) -> bool {
 
 pub fn remove(path: *const u8) -> bool { Mem.unlink(path) == 0 }
 pub fn mkdir(path: *const u8) -> bool { Mem.mkdir(path, 448) == 0 }
+pub fn rmdir(path: &str) -> bool { Mem.rmdir(sys.c(path)) == 0 }
 
 // Private replace-by-rename. tmp and path are NUL-terminated.
 pub fn publish(tmp: *const u8, path: *const u8, p: *mut u8, n: usize) -> bool {
