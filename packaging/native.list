@@ -5,8 +5,8 @@ native/builder
 native/deps
 native/tools
 native/device
+native/profiler
 native/guest
 guest/image
 guest/provision
 guest/runner
-native/profiler

@@ -250,6 +250,13 @@ fn scoped(op: &str, req: &str) -> &str {
         }
         return call("analysis", op, req);
     }
+    if str_eq(op, "execute") { return execute(req); }
+    if str_eq(op, "debug") || str_eq(op, "screen") {
+        let env = configure();
+        if failed(env) { return env; }
+        if str_eq(op, "screen") && !ready(req) { return json.error("Virtual device is not ready"); }
+        return call("device", op, req);
+    }
     if str_eq(op, "mirror") {
         let serial = json.get(req, "serial");
         if str_len(req) > 1024 || !json.field(req, "serial").starts_with("\"") || (!str_eq(serial, "@studio") && !device_text.serial(serial)) {
@@ -273,13 +280,6 @@ fn scoped(op: &str, req: &str) -> &str {
         if failed(env) { return env; }
         if !ready(req) { return json.error("Virtual device is not ready"); }
         return call("profiler", op, req);
-    }
-    if str_eq(op, "execute") { return execute(req); }
-    if str_eq(op, "debug") || str_eq(op, "screen") {
-        let env = configure();
-        if failed(env) { return env; }
-        if str_eq(op, "screen") && !ready(req) { return json.error("Virtual device is not ready"); }
-        return call("device", op, req);
     }
     json.error("Unknown operation")
 }

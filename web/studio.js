@@ -1,10 +1,10 @@
 import {createSetup} from './setup.js'
 import {createEditor} from './editor.js'
 import {renderPreview} from './preview.js'
+import {icon} from './icons.js'
 import {createProfiler} from './profiler.js'
 import {createWireless} from './wireless.js'
 import {openMirror} from './mirror.js'
-import {icon} from './icons.js'
 
 const $ = id => document.getElementById(id)
 const all = selector => document.querySelectorAll(selector)
@@ -67,8 +67,6 @@ const editor = createEditor($('editor'), {
   },
   onSave() { saveAll([current]) }
 })
-const profiler = createProfiler({api,node,button,warn,getSerial:()=>$('device').value})
-const wireless = createWireless({api,refreshDevices})
 function dirty(file) { return file.text !== file.saved }
 function modified() { return [...tabs.values()].filter(dirty) }
 function scheduleAnalysis(file) {
@@ -403,12 +401,12 @@ $('save').onclick = () => saveAll([current])
 $('saveAll').onclick = () => saveAll()
 $('position').onclick = () => ask('Go to line','Go',[['line','Line number','1']],({line})=>editor.goTo(Number(line)||1))
 async function loadProject(info) {
-  wireless.close()
-  profiler.reset()
   ++generation
   ++scan
   clearTimeout(analysisTimer)
   stopDebugPolling()
+  wireless.close()
+  profiler.reset()
   endScreen()
   project = info
   $('home').hidden = !!info.root
@@ -440,6 +438,8 @@ async function loadProject(info) {
   status('Ready')
 }
 let screenSession, bootTimer, deviceQuery = 0
+const profiler = createProfiler({api,node,button,warn,getSerial:()=>$('device').value})
+const wireless = createWireless({api,refreshDevices})
 function endScreen() {
   screenSession?.close()
   screenSession = null
@@ -520,8 +520,8 @@ function showTool(name) {
   $('collapse').replaceChildren(icon(tool?'down':'up'))
   for (const b of all('[data-tool]')) b.classList.toggle('active',b.dataset.tool === tool)
   if (!tool) return
-  if (tool === 'Profiler') return profiler.mount(output)
   if (tool === 'Problems') return problems()
+  if (tool === 'Profiler') return profiler.mount(output)
   const actions = node('div','','actions')
   output.append(actions)
   if (tool === 'Devices') {
