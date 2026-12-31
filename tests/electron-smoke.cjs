@@ -17,6 +17,11 @@ fs.mkdirSync(path.join(root, 'build'))
 fs.writeFileSync(path.join(root, 'build/router'), `#!/usr/bin/env node
 const fs = require('node:fs')
 const request = JSON.parse(fs.readFileSync(0, 'utf8'))
+if (process.argv[2] === 'mirror') {
+  process.stdout.write(Buffer.from([0,0,0,4,1,0,144,1,0,0,128,255,2]))
+  setTimeout(() => {}, 60000)
+  return
+}
 if (process.argv[2] === 'shutdown') fs.writeFileSync('shutdown', process.env.BS_SESSION)
 console.log(JSON.stringify({argv:process.argv.slice(2),request}))
 `, { mode: 0o755 })
@@ -62,17 +67,28 @@ app.once('browser-window-created', async (_event, win) => {
             info, denied, selected, canceled, blocked, popup]
   })()`)
   assert.deepEqual(result, ['app://studio/index.html', 'undefined', 'undefined',
-    ['chooseDirectory', 'platform', 'request'], {argv:['info'],request:{greeting:'Hello 🧋'}},
+    ['chooseDirectory', 'mirrorRead', 'mirrorStart', 'mirrorStop', 'platform', 'request'], {argv:['info'],request:{greeting:'Hello 🧋'}},
     true, '/tmp/Second project', null, true, true])
   await new Promise(resolve => setTimeout(resolve, 100))
   assert.equal(web.getURL(), 'app://studio/index.html')
   assert.equal(BrowserWindow.getAllWindows().length, 1)
+  const start = "bloodroid.mirrorStart({key:'a'.repeat(32),serial:'emulator-5554'})"
+  const id = await web.executeJavaScript(start)
+  const packet = await web.executeJavaScript(`bloodroid.mirrorRead(${id}).then(({data,key,width,height}) =>
+    [data instanceof Uint8Array,...data,key,width,height])`)
+  assert.deepEqual(packet, [true,0,128,255,2,true,144,256])
+  win.hide()
+  await assert.rejects(web.executeJavaScript(`bloodroid.mirrorRead(${id})`), /closed/)
+  await assert.rejects(web.executeJavaScript(start), /unavailable/)
+  win.show()
   // A different window with the same preload cannot invoke this window's IPC.
   const other = new BrowserWindow({show:false, webPreferences: {
     sandbox:true, contextIsolation:true, preload:path.resolve(__dirname, '../electron/preload.cjs')
   }})
   await other.loadURL('about:blank')
   try {
+    await assert.rejects(other.webContents.executeJavaScript(start), /unavailable/)
+    await assert.rejects(other.webContents.executeJavaScript('bloodroid.mirrorRead(1)'), /Untrusted/)
     assert.equal(await other.webContents.executeJavaScript('bloodroid.chooseDirectory()'), null)
     await assert.rejects(other.webContents.executeJavaScript("bloodroid.request('info')"), /Untrusted/)
   } finally {

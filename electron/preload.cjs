@@ -2,6 +2,9 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('bloodroid', {
   platform: process.platform,
+  mirrorStart: args => ipcRenderer.invoke('bloodroid:mirror-start', args),
+  mirrorRead: id => ipcRenderer.invoke('bloodroid:mirror-read', id),
+  mirrorStop: id => ipcRenderer.invoke('bloodroid:mirror-stop', id),
   async request(op, args = {}) {
     const result = await ipcRenderer.invoke('bloodroid:request', op, args)
     if (result.error) throw new Error(result.error)

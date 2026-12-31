@@ -5,9 +5,9 @@ const { name, productName, version, main } = require('../package.json')
 
 const programs = fs.readFileSync(path.resolve(__dirname, '../packaging/native.list'), 'utf8').trim().split(/\s+/)
 const assets = [
-  main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/icon.png',
+  main, 'electron/preload.cjs', 'electron/host.cjs', 'electron/mirror.cjs', 'electron/icon.png',
   'web/index.html', 'web/studio.css', 'web/studio.js', 'web/setup.js',
-  'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
+  'web/mirror.js', 'web/mirror.css', 'web/preview.js', 'web/editor.js', 'web/icons.js', 'web/mark.svg',
 ]
 
 function stageApp(root, app, bin, platform = 'linux') {

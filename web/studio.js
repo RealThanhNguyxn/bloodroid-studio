@@ -1,6 +1,7 @@
 import {createSetup} from './setup.js'
 import {createEditor} from './editor.js'
 import {renderPreview} from './preview.js'
+import {openMirror} from './mirror.js'
 import {icon} from './icons.js'
 
 const $ = id => document.getElementById(id)
@@ -434,48 +435,17 @@ async function loadProject(info) {
 }
 let screenSession, bootTimer, deviceQuery = 0
 function endScreen() {
-  clearTimeout(screenSession?.timer)
+  screenSession?.close()
   screenSession = null
-  $('capture').hidden = $('screen').hidden = true
-  $('capture').removeAttribute('src')
-}
-async function screenAction(action,point = {}) {
-  const session = screenSession
-  if (!session) return
-  clearTimeout(session.timer)
-  try {
-    if (action!=='capture') await api('screen',{serial:session.serial,action,...point})
-    if (session!==screenSession || session.busy) return
-    session.busy = true
-    const result = await api('screen',{serial:session.serial,action:'capture'})
-    if (session!==screenSession) return
-    session.busy = false
-    $('capture').src = 'data:image/png;base64,'+result.image
-    $('capture').hidden = false
-    session.timer = setTimeout(()=>screenAction('capture'),1000)
-  } catch (error) {
-    if (screenSession===session) {
-      endScreen()
-      warn(error)
-    }
-  }
 }
 function viewScreen() {
   const serial = $('device').value
   if (!serial) return warn('Select a connected device first.')
   endScreen()
   showPreview(false)
-  screenSession = {serial}
   $('source').textContent = $('device').selectedOptions[0].text
-  $('screen').hidden = false
-  screenAction('capture')
+  screenSession = openMirror({$,api,warn,serial,key:project.key})
 }
-$('capture').onclick = e=>{
-  const img = e.target, rect = img.getBoundingClientRect()
-  screenAction('tap',{x:Math.floor((e.clientX-rect.left)*img.naturalWidth/rect.width),
-                      y:Math.floor((e.clientY-rect.top)*img.naturalHeight/rect.height)})
-}
-for (const b of all('[data-input]')) b.onclick = ()=>screenAction(b.dataset.input)
 $('closeScreen').onclick = () => { endScreen(); showPreview(!!layout) }
 $('device').onchange = () => {
   delete $('device').dataset.unselected

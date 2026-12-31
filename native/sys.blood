@@ -303,6 +303,16 @@ fn launch_fds(args: &Vec<&str>, dir: &str, input: i32, stdout: i32, stderr: i32,
     -1
 }
 
+// The streaming worker takes over stdin/stdout and the router process group.
+// Return only on failure. Do not pass any project lock descriptors to it.
+pub fn replace_worker(path: &str, op: &str, arg: &str) {
+    if !path.starts_with("/") || !valid(path) || !valid(op) || !valid(arg) { return; }
+    let cmd = c(path);
+    let mut argv = [@unsafe { cmd as usize }, @unsafe { c(op) as usize }, @unsafe { c(arg) as usize }, 0usize];
+    close_inherited();
+    System.execv(cmd, &mut argv as *mut u8);
+}
+
 pub fn start(args: &Vec<&str>, dir: &str, log: &str) -> i32 {
     if !valid(log) { return -1; }
     let fd = System.open(c(log),output_flags(),384);

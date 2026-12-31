@@ -1,0 +1,10 @@
+#screen .frame{container-type:size}
+#screen :is(#capture,#mirrorVideo){
+  width:min(100cqw,calc(100cqh * var(--aspect)));
+  height:auto;aspect-ratio:var(--aspect);touch-action:none;cursor:crosshair;box-shadow:0 4px 20px #0005
+}
+#screen #mirrorMode{display:flex;gap:6px;align-items:center;flex:none;color:var(--muted);font-size:12px}
+#screen #mirrorMode::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+#screen #mirrorMode.live{color:var(--green)}
+#screen #mirrorNotice{max-width:32ch;text-align:center;padding:10px;color:var(--muted);overflow-wrap:anywhere}
+#screen .actions{gap:4px;flex-wrap:wrap}

@@ -94,6 +94,23 @@ function restrictWindow(win) {
       return { error: error.message }
     }
   })
+  const stopMirror = () => host.mirrorStop()
+  win.on('hide', stopMirror)
+  win.on('minimize', stopMirror)
+  web.on('did-start-navigation', stopMirror)
+  web.on('render-process-gone', stopMirror)
+  web.on('destroyed', stopMirror)
+  ipcMain.handle('bloodroid:mirror-start', (event, args) => {
+    if (!trusted(event) || !win.isVisible() || win.isMinimized()) throw new Error('Mirror unavailable')
+    return host.mirrorStart(args)
+  })
+  ipcMain.handle('bloodroid:mirror-read', (event, id) => {
+    if (!trusted(event)) throw new Error('Untrusted Studio window')
+    return host.mirrorRead(id)
+  })
+  ipcMain.handle('bloodroid:mirror-stop', (event, id) => {
+    if (trusted(event) && Number.isSafeInteger(id)) return host.mirrorStop(id)
+  })
   let selecting = false
   ipcMain.handle('bloodroid:choose-directory', async event => {
     if (selecting || !trusted(event)) return null
