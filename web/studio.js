@@ -14,7 +14,7 @@ const all = selector => document.querySelectorAll(selector)
 const mac = window.bloodroid?.platform==='darwin'
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
-const tabs = new Map(), folded = new Set(), resources = new Map()
+const tabs = new Map(), folded = new Set(), resources = new Map(), parsedValues = new Map()
 let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
@@ -373,22 +373,29 @@ function preview() {
   $('layout').hidden = !!compose || !layout
   if (!compose && !layout) return $('preview').replaceChildren(hint('Open a Compose source file or an Android XML layout.'))
   const values = Object.create(null)
-  const entries = [...resources].sort((a,b)=>a[0].split('/').find(x=>/^(drawable|layout|values)/.test(x))?.length - b[0].split('/').find(x=>/^(drawable|layout|values)/.test(x))?.length)
+  const rank = p => { const q = /\/res\/(?:drawable|layout|values)([^/]*)\//.exec(p)?.[1]; return q === undefined ? Infinity : q.length }
+  const entries = [...resources].sort((a,b)=>rank(a[0])-rank(b[0]))
   for (const [path,saved] of entries) {
     const xml = tabs.get(path)?.text ?? saved
     const kind = /\/(drawable|layout|values)[^/]*\//.exec(path)?.[1]
     if (kind === 'drawable') values['@drawable/'+basename(path).slice(0,-4)] ??= xml
     if (kind === 'layout') values['@layout/'+basename(path).slice(0,-4)] ??= xml
     if (kind !== 'values') continue
-    const doc = new DOMParser().parseFromString(xml,'application/xml')
-    for (const child of doc.documentElement.children) {
-      const key = '@'+child.tagName+'/'+child.getAttribute('name')
-      if (key in values) continue
-      if (child.tagName === 'style') {
-        values[key] = Object.fromEntries([...child.children].map(i=>[i.getAttribute('name'),i.textContent]))
-        values[key].parent = child.getAttribute('parent')
-      } else values[key] = child.textContent
+    let parsed = parsedValues.get(path)
+    if (!parsed || parsed.xml !== xml) {
+      parsed = {xml, entries: []}
+      const doc = new DOMParser().parseFromString(xml,'application/xml')
+      for (const child of doc.documentElement.children) {
+        const key = '@'+child.tagName+'/'+child.getAttribute('name')
+        if (child.tagName === 'style') {
+          const style = Object.fromEntries([...child.children].map(i=>[i.getAttribute('name'),i.textContent]))
+          style.parent = child.getAttribute('parent')
+          parsed.entries.push([key,style])
+        } else parsed.entries.push([key,child.textContent])
+      }
+      parsedValues.set(path,parsed)
     }
+    for (const [key,value] of parsed.entries) if (!(key in values)) values[key] = value
   }
   if (compose) renderComposePreview($('preview'),compose,values)
   else renderPreview($('preview'),tabs.get(layout)?.text ?? resources.get(layout) ?? '',values)
@@ -400,7 +407,8 @@ async function refresh() {
   project = info
   drawList()
   reindex()
-  const paths = project.files.filter(p=>/res\/(values|drawable|layout)[^/]*\/.*\.xml$/.test(p)).slice(0,100)
+  const rank = p => /\/res\/(?:values|drawable|layout)([^/]*)\//.exec(p)[1].length
+  const paths = project.files.filter(p=>/res\/(values|drawable|layout)[^/]*\/.*\.xml$/.test(p)).sort((a,b)=>rank(a)-rank(b)).slice(0,100)
   const options = layouts()
   layout = options.includes(layout)?layout:options[0]
   $('layout').replaceChildren(...options.map(p => new Option(basename(p),p)))
@@ -408,7 +416,7 @@ async function refresh() {
   if (layout && !paths.includes(layout)) paths.push(layout)
   const reads = await Promise.allSettled(paths.map(async p=>[p,(await api('read',{path:p})).text]))
   if (key !== project.key) return
-  resources.clear()
+  resources.clear(); parsedValues.clear()
   for (const r of reads) if (r.status === 'fulfilled') resources.set(...r.value)
   preview()
 }
@@ -493,7 +501,7 @@ async function loadProject(info) {
   refreshDevices()
   trusted = compilerTrusted = false
   tabs.clear()
-  resources.clear()
+  resources.clear(); parsedValues.clear()
   folded.clear()
   layout = null
   logs = {}
