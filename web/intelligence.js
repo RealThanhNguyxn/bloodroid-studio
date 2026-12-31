@@ -30,9 +30,9 @@ export function prepareChanges(file, changes, originalCaret = file.view?.head ??
 }
 
 export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFile,drawTabs,
-    problems,preview,analyze,status,warn,isTrusted,requestTrust}) {
+    problems,preview,analyze,status,warn,isTrusted,requestTrust,isBuilding}) {
     const reports = new WeakMap()
-    let version = 0, operation = 0, idle, compileTimer, compiling
+    let version = 0, operation = 0, idle, compileTimer, compiling, missed
     const dialog = document.createElement('dialog')
     dialog.className = 'bs-code'
     dialog.setAttribute('aria-labelledby','bs-code-title')
@@ -52,6 +52,7 @@ export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFi
         version = (version+1) & 0x7fffffff
         clearTimeout(idle)
         clearTimeout(compileTimer)
+        missed = false
         if (compiling) {
             compiling = null
             api('cancelDiagnostics').catch(() => {})
@@ -100,6 +101,8 @@ export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFi
 
     async function compiler(s, explicit = false) {
         if (!s.valid() || !isTrusted() || compiling) return
+        // A second compiler beside the build slows both and raises peak memory.
+        if (!explicit && isBuilding()) { missed = true; return }
         compiling = s
         try {
             if (explicit) status('Checking '+basename(s.path)+'…')
@@ -116,6 +119,20 @@ export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFi
         } finally {
             if (compiling === s) compiling = null
         }
+    }
+
+    // The host cancels a running check when a task starts. Remember to repeat it.
+    function pause() {
+        if (!compiling) return
+        compiling = null
+        missed = true
+    }
+
+    // Run the check that a task postponed or cancelled once no build is active.
+    function resume() {
+        if (!missed || isBuilding()) return
+        missed = false
+        compiler(snapshot())
     }
 
     function changed(file) {
@@ -450,7 +467,7 @@ export function createIntelligence({editor,api,tabs,getCurrent,getProject,openFi
     }
 
     editor.setAssistant({action,complete,accept,warn})
-    return {reset,changed,diagnostics,action}
+    return {reset,changed,pause,resume,diagnostics,action}
 }
 
 const style = `

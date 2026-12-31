@@ -61,7 +61,7 @@ For live video the router hands off to `build/device mirror SERIAL`, which emits
 | `devices` | Returns `devices` with serial, state and model, plus `avds`, `adbPath`, optional `adbError`, and `errors`. The router adds guest state. |
 | `execute` | Takes `action` and `serial` for run, apply, stop, logcat and debug. The worker reads APK metadata from the router's `artifact.json`. Emulator startup takes `action` equal to `emulator` and an `avd` name. Results include `ok` and `log`. |
 | `screen` | Takes a serial and `capture`, `tap` with integer x and y, `swipe` with endpoints and duration, `key` with an allowed `keyCode`, `back`, `home` or `wakeup` as the action. Capture returns a base64 PNG in `image`. |
-| `wireless` | Requires explicit trust and one private IPv4 endpoint. Pairing also takes a six-digit code. |
+| `wireless` | Requires explicit trust. `pair`, `connect` and `disconnect` take one private IPv4 endpoint, and `pair` also takes a six-digit code. `qr` takes a one-time `service` name and `secret` and returns the QR code as `rows` of 0 and 1. `scan` takes the same two values, pairs only with a phone advertising that name, and returns its `serial` or the reason `waiting`. |
 | `debug` | Takes a `command` string. Use the empty string to poll for `active` and `log`. Only the debugger controls above, suspend, resume and `stop at CLASS:LINE` are allowed. |
 | `close` | Ends the workspace debugger during project changes and shutdown. |
 

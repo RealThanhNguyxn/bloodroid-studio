@@ -26,6 +26,7 @@ header{flex:none;position:relative;height:54px;padding:0 14px;background:var(--s
 .selector{padding:0 4px 0 9px;margin-right:5px;gap:0;color:#c4cad6}
 .selector select{border:0;max-width:17vw;padding:6px}
 .green{color:var(--green)}
+#applyOnSave[aria-pressed=true]{background:#293d37;color:var(--green)}
 .red,#error,.issue{color:var(--red)}
 main{display:flex;min-height:0;flex:1}
 nav{flex-direction:column;background:#202329;padding:10px 6px;border-right:1px solid var(--border);gap:6px;color:var(--muted)}

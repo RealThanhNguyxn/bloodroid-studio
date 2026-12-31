@@ -4,7 +4,8 @@ After you trust the current project, Studio can check the active Java or Kotlin
 buffer when editing pauses. The checker uses the in-memory text even when the
 file has unsaved changes. Ordinary editor and resource checks remain available
 without trust. Compiler consent alone never authorizes a project build.
-Switching projects clears trust.
+Switching projects clears trust. During a build the automatic check waits, so
+only one compiler runs at a time, and it starts when the build finishes.
 
 The check covers **one file**. It uses the local JDK, Studio's verified Kotlin
 compiler for `.kt`, and the Android platform jar when configured. Without the

@@ -1,6 +1,7 @@
 // One request per worker. Only the debugger monitor outlives a request.
 mod sys;
 mod wireless;
+mod qr;
 mod json;
 mod device_text;
 mod avd;
