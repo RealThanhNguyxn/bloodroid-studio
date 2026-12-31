@@ -17,6 +17,8 @@ Ook zonder internetverbinding en zonder de Android SDK kun je Java-, Kotlin- en 
 
 [SHA256SUMS][checksums] · [Broncode (ZIP)][source]
 
+Werk de openbare previewversie 0.2.0 handmatig bij via [GitHub Releases][releases]. Deze versie bevat nog geen [hergebruik van bouwstappen in BloodForge (#5)][pr5], [live schermspiegeling en verbeteringen in de uitrol (#6)][pr6] of [verbeteringen in slimme editorhulp, voorvertoningen, terminal en Git (#7)][pr7]. Deze wijzigingen staan gepland voor de volgende versie, mits ze de tests doorstaan en worden samengevoegd.
+
 **Testversies.** De [macOS-apps][mac] zijn ad hoc ondertekend en zijn niet door Apple genotariseerd. Gatekeeper kan ze blokkeren. De Windows-versie is niet ondertekend en is alleen onder Wine getest. Open alleen versies die je vertrouwt.
 
 ![De XML-code voor de schermindeling van Orbit met daarnaast een voorbeeld dat direct meeverandert][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

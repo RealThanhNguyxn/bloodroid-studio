@@ -17,6 +17,8 @@ Android SDK가 없어도 오프라인에서 Java, Kotlin, XML 파일을 편집�
 
 [SHA256SUMS][checksums] · [소스 코드(ZIP)][source]
 
+공개 미리 보기 버전 0.2.0은 [GitHub Releases][releases]에서 직접 업데이트하세요. [BloodForge 빌드 단계 재사용 (#5)][pr5], [실시간 기기 화면 미러링 및 배포 개선 (#6)][pr6], [편집기 지능형 지원, 미리 보기, 터미널 및 Git 개선 (#7)][pr7]은 포함되지 않습니다. 이 변경 사항은 테스트와 병합을 거쳐 다음 릴리스에 포함할 예정입니다.
+
 **미리 보기 버전 사용 시 주의 사항**　[macOS 앱][mac]은 임시 서명(ad hoc)만 있고 Apple의 공증을 받지 않아 Gatekeeper가 실행을 차단할 수 있습니다. Windows 버전은 서명되지 않았으며 Wine에서만 테스트했습니다. 신뢰할 수 있는 빌드만 여세요.
 
 ![Orbit의 XML 레이아웃을 편집하는 화면과 오른쪽에 표시된 실시간 미리 보기][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

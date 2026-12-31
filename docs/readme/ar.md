@@ -19,6 +19,8 @@
 
 [SHA256SUMS][checksums] · [الشيفرة المصدرية (ZIP)][source]
 
+حدّث نسخة المعاينة العامة 0.2.0 يدويًا عبر [GitHub Releases][releases]. لا تشمل هذه النسخة [إعادة استخدام مراحل البناء في BloodForge (#5)][pr5] أو [عرض شاشة الجهاز مباشرةً وتحسينات النشر (#6)][pr6] أو [تحسينات المساعدة الذكية في المحرّر والمعاينات والطرفية وGit (#7)][pr7]. من المخطط إدراج هذه التغييرات في الإصدار التالي بشرط اجتياز الاختبارات ودمج الشيفرة.
+
 **إصدارات المعاينة.** تحمل [تطبيقات macOS][mac] توقيعًا محليًا (ad hoc) ولم تحصل على توثيق Apple. قد يمنع Gatekeeper تشغيلها. إصدار Windows غير موقّع ولم يُختبر إلا باستخدام Wine. لا تفتح إلا الإصدارات التي تثق بها.
 
 ![تحرير تخطيط تطبيق Orbit بصيغة XML وإلى جانبه معاينة مباشرة للتخطيط][workspace]
@@ -115,3 +117,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

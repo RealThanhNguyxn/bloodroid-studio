@@ -17,6 +17,8 @@ Bloodroid Studio 是一款用於開發 Android 應用程式的桌面 IDE。Elect
 
 [SHA256SUMS][checksums] · [原始碼 (ZIP)][source]
 
+請透過 [GitHub Releases][releases] 手動更新 0.2.0 公開預覽版。此版本不包含 [BloodForge 建置階段重用 (#5)][pr5]、[裝置即時鏡像與部署改進 (#6)][pr6]或[編輯器智慧輔助、預覽、終端機與 Git 改進 (#7)][pr7]。這些變更預計在下一版推出，仍須通過測試並完成合併。
+
 **預覽版注意事項**　[macOS 版應用程式][mac] 採用臨時簽章（ad hoc），未經 Apple 公證，Gatekeeper 可能會阻止其執行。Windows 版沒有數位簽章，且僅在 Wine 環境下測試過。請只開啟來源可信的版本。
 
 ![編輯 Orbit 的 XML 版面配置時，右側顯示即時預覽][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

@@ -17,6 +17,8 @@ Hors ligne, même sans le SDK Android, vous pouvez modifier du code Java, Kotlin
 
 [SHA256SUMS][checksums] · [Code source (ZIP)][source]
 
+Mettez à jour manuellement la préversion publique 0.2.0 depuis [GitHub Releases][releases]. Elle ne comprend ni [la réutilisation des étapes de compilation de BloodForge (#5)][pr5], ni [la recopie d’écran en direct et les améliorations du déploiement (#6)][pr6], ni [les améliorations de l’assistance intelligente de l’éditeur, des aperçus, du terminal et de Git (#7)][pr7]. Ces changements sont prévus pour la prochaine version sous réserve des tests et de la fusion.
+
 **Préversions.** Les [applications pour macOS][mac] portent une signature ad hoc et n’ont pas été notariées par Apple. Gatekeeper peut les bloquer. La version Windows n’est pas signée et n’a été testée que sous Wine. N’ouvrez que les versions auxquelles vous faites confiance.
 
 ![Interface d’Orbit en cours de modification dans l’éditeur XML, avec un aperçu en temps réel à droite][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

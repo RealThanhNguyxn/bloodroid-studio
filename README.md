@@ -17,6 +17,8 @@ Edit Java, Kotlin and XML, search unsaved changes, check diagnostics and preview
 
 [SHA256SUMS][checksums] · [Source code (ZIP)][source]
 
+Update the public 0.2.0 preview manually via [GitHub Releases][releases]. It excludes [BloodForge build stage reuse (#5)][pr5], [live device mirroring and deployment improvements (#6)][pr6] and [editor intelligence, preview, terminal and Git improvements (#7)][pr7]. These changes are planned for the next release, pending testing and merge.
+
 **Preview builds.** The [macOS apps][mac] are signed ad hoc and lack Apple notarization. Gatekeeper may block them. The Windows build is unsigned and has only been tested under Wine. Only open builds you trust.
 
 ![Editing the Orbit XML layout alongside its live preview][workspace]
@@ -103,3 +105,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

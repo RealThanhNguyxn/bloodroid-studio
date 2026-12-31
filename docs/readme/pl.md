@@ -17,6 +17,8 @@ Nawet bez internetu i pakietu Android SDK możesz edytować kod w językach Java
 
 [SHA256SUMS][checksums] · [Kod źródłowy (ZIP)][source]
 
+Aktualizuj publiczną wersję zapoznawczą 0.2.0 ręcznie przez [GitHub Releases][releases]. Nie obejmuje ona [ponownego wykorzystania etapów kompilacji BloodForge (#5)][pr5], [podglądu ekranu urządzenia na żywo i ulepszeń wdrażania (#6)][pr6] ani [ulepszeń inteligentnych podpowiedzi edytora, podglądów, terminala i obsługi Git (#7)][pr7]. Zmiany te są planowane na kolejne wydanie pod warunkiem pomyślnego zakończenia testów i scalenia kodu.
+
 **Wersje testowe.** [Aplikacje na macOS][mac] mają podpis ad hoc i nie mają poświadczenia Apple. Gatekeeper może zablokować ich uruchomienie. Wersja na Windows nie ma podpisu i była testowana wyłącznie w środowisku Wine. Uruchamiaj tylko wersje, którym ufasz.
 
 ![Edycja układu ekranu aplikacji Orbit w XML z podglądem zmian na żywo w sąsiednim panelu][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7

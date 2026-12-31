@@ -17,6 +17,8 @@ Tanpa Android SDK sekalipun, Anda dapat menyunting berkas Java, Kotlin, dan XML,
 
 [SHA256SUMS][checksums] · [Kode sumber (ZIP)][source]
 
+Perbarui versi pratinjau publik 0.2.0 secara manual melalui [GitHub Releases][releases]. Versi ini belum mencakup [penggunaan ulang tahap build BloodForge (#5)][pr5], [pencerminan layar perangkat secara langsung dan peningkatan deployment (#6)][pr6], atau [peningkatan fitur cerdas editor, pratinjau, terminal, dan Git (#7)][pr7]. Ketiganya direncanakan untuk rilis berikutnya jika lolos pengujian dan digabungkan.
+
 **Versi pratinjau.** [Aplikasi macOS][mac] menggunakan tanda tangan ad hoc dan belum melalui proses notarisasi Apple. Gatekeeper mungkin memblokirnya. Versi Windows tidak ditandatangani dan baru diuji di Wine. Buka hanya versi yang Anda percayai.
 
 ![Penyuntingan tata letak XML Orbit dengan pratinjau langsung di sebelah kanan][workspace]
@@ -99,3 +101,7 @@ npm run test:desktop
 [windows]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/Bloodroid-Studio-0.2.0-windows-x64.7z
 [checksums]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases/download/v0.2.0/SHA256SUMS
 [source]: https://github.com/mohakchakraborty2004/bloodroid-studio/archive/d2797401d1e6c0885ffd64c738a3eec31300a5ab.zip
+[releases]: https://github.com/mohakchakraborty2004/bloodroid-studio/releases
+[pr5]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/5
+[pr6]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/6
+[pr7]: https://github.com/mohakchakraborty2004/bloodroid-studio/pull/7
