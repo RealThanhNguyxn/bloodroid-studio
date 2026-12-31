@@ -178,6 +178,7 @@ browserSuite('Wireless debugging', check=>{
       })
       wireless.open('@studio')
     })
+    await page.getByRole('button',{name:'Pair',exact:true}).click()
     return {
       addressInput:page.getByLabel(/IP address and port/), code:page.locator('input[type=password]'),
       trust:page.getByRole('checkbox'), status:page.getByRole('status'),
