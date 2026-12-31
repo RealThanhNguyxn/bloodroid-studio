@@ -83,7 +83,7 @@ fn breakpoint(c: &mut debug_core.Ctx, id: i32, thread: i64, at: &debug_core.Plac
 }
 
 // Returns true when the step is finished and the app should stay stopped.
-fn stepped(c: &mut debug_core.Ctx, id: i32, at: &debug_core.Place) -> bool {
+fn stepped(c: &mut debug_core.Ctx, id: i32, thread: i64, at: &debug_core.Place) -> bool {
     if id != c.st.step { return false; }
     debug_break.clear(c,1,id);
     c.st.step = 0;
@@ -97,7 +97,7 @@ fn stepped(c: &mut debug_core.Ctx, id: i32, at: &debug_core.Place) -> bool {
     else if depth == 1 && at.inlined && !c.st.step_inlined { again = 1; }
     if again >= 0 && c.st.step_count < 64 {
         c.st.step_count += 1;
-        if debug_break.step(c,again) { return false; }
+        if debug_break.step(c,thread,again) { return false; }
     }
     true
 }
@@ -165,7 +165,7 @@ pub fn event(c: &mut debug_core.Ctx, r: &mut jdwp.Rd) {
         let at = debug_core.place(c,tag,class,method,index);
         let holding = policy == 2 && !keep;
         if kind == 2 && breakpoint(c,id,thread,&at) { stop(c,"breakpoint",thread,&at,holding); keep = true; }
-        if kind == 1 && stepped(c,id,&at) { stop(c,"step",thread,&at,holding); keep = true; }
+        if kind == 1 && stepped(c,id,thread,&at) { stop(c,"step",thread,&at,holding); keep = true; }
         if kind == 4 {
             let fresh = c.st.status != "stopped";
             stop(c,"exception",thread,&at,holding);
@@ -198,7 +198,7 @@ fn verified(c: &mut debug_core.Ctx) -> &str {
 // What the editor shows. Built from files, so it needs no VM round trip.
 pub fn snapshot(active: bool) -> &str {
     let st = debug_core.load();
-    let mut c = debug_core.Ctx { vm:jdwp.offline(), classes:Vec.new(), st:st, changed:false, dirty:false, over:false };
+    let mut c = debug_core.Ctx { vm:jdwp.offline(), classes:Vec.new(), st:st, prepared:Vec.new(), changed:false, dirty:false, over:false };
     let live = active && c.st.status != "ended";
     let mut out = String.new();
     out.push_str("{\"active\":"); out.push_str(debug_core.flag(live));
@@ -246,7 +246,7 @@ fn step(c: &mut debug_core.Ctx, how: &str) -> &str {
     c.st.step_line = debug_core.num(json.field(c.st.at,"line")) as i32;
     c.st.step_inlined = json.boolval(c.st.at,"inlined");
     c.st.step_count = 0;
-    if !debug_break.step(c,depth) { return json.error(jdwp.problem(c.vm.err)); }
+    if !debug_break.step(c,c.st.thread,depth) { return json.error(jdwp.problem(c.vm.err)); }
     debug_core.resume_all(c);
     debug_core.running(c);
     ""
@@ -279,9 +279,14 @@ pub fn request(c: &mut debug_core.Ctx, req: &str) -> &str {
     }
     let mut thread = ident(req,"thread");
     if thread == 0 { thread = c.st.thread; }
+    if thread == 0 { return json.error("No thread is selected"); }
     if command == "frames" { return debug_inspect.frames(c,thread,whole(req,"start"),whole(req,"count")); }
     if command == "locals" { return debug_inspect.locals(c,thread,whole(req,"frame")); }
-    if command == "children" { return debug_inspect.children(c,ident(req,"ref"),whole(req,"start"),whole(req,"count")); }
+    if command == "children" {
+        let object = ident(req,"ref");
+        if object == 0 { return json.error("Nothing to expand"); }
+        return debug_inspect.children(c,object,whole(req,"start"),whole(req,"count"));
+    }
     if command == "eval" {
         let source = text(req,"expression");
         if json.boolval(req,"compile") { return debug_snippet.evaluate(c,thread,whole(req,"frame"),source); }

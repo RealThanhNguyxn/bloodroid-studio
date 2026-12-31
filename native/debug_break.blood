@@ -455,6 +455,13 @@ pub fn sync(c: &mut debug_core.Ctx) {
 
 // A class finished loading while its thread is held. Install what belongs to it.
 pub fn prepared(c: &mut debug_core.Ctx, id: i64, tag: i32, sig: &str) {
+    // Every matching request reports the same class in one event.
+    let mut n: usize = 0;
+    while n < c.prepared.len() {
+        if c.prepared[n] == id { return; }
+        n += 1;
+    }
+    c.prepared.push(id);
     let wants = wanted(desired());
     let mut list = entries(c.st.installed);
     let ci = debug_core.known(c,id,tag,sig);
@@ -503,14 +510,16 @@ pub fn owner(c: &mut debug_core.Ctx, id: i32) -> &str {
     ""
 }
 
-pub fn step(c: &mut debug_core.Ctx, depth: i32) -> bool {
+// ART's agent aborts the app when a step names no thread, so refuse first.
+pub fn step(c: &mut debug_core.Ctx, thread: i64, depth: i32) -> bool {
+    if thread == 0 { return false; }
     if c.st.step != 0 { clear(c,1,c.st.step); c.st.step = 0; }
     let mut filters = mem.new(256);
     let count = if depth == 0 { libraries(&mut filters) } else { 0 };
     let mut body = mem.new(320);
     jdwp.w8(&mut body,1); jdwp.w8(&mut body,2); jdwp.w32(&mut body,count + 2);
     jdwp.w8(&mut body,10);
-    jdwp.wobj(&mut c.vm,&mut body,c.st.thread);
+    jdwp.wobj(&mut c.vm,&mut body,thread);
     jdwp.w32(&mut body,1);
     jdwp.w32(&mut body,depth);
     mem.copy(&mut body,filters.p,filters.len);

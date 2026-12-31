@@ -58,6 +58,7 @@ pub struct Ctx {
     pub vm: jdwp.Vm,
     pub classes: Vec<Class>,
     pub st: State,
+    pub prepared: Vec<i64>,
     pub changed: bool,
     pub dirty: bool,
     pub over: bool,
@@ -203,7 +204,7 @@ pub fn log(line: &str) {
 }
 
 pub fn fresh(vm: jdwp.Vm) -> Ctx {
-    Ctx { vm:vm, classes:Vec.new(), st:load(), changed:false, dirty:false, over:false }
+    Ctx { vm:vm, classes:Vec.new(), st:load(), prepared:Vec.new(), changed:false, dirty:false, over:false }
 }
 
 // ---- names ---------------------------------------------------------------
@@ -456,6 +457,7 @@ pub fn classes_by_signature(c: &mut Ctx, sig: &str) -> Vec<i64> {
 }
 
 pub fn string_value(c: &mut Ctx, id: i64) -> &str {
+    if id == 0 { return ""; }
     let mut body = mem.new(16);
     jdwp.wobj(&mut c.vm,&mut body,id);
     let mut r = jdwp.call(&mut c.vm,10,1,&mut body);
@@ -465,6 +467,8 @@ pub fn string_value(c: &mut Ctx, id: i64) -> &str {
 
 // Runtime class of an object. Returns the class index or -1.
 pub fn object_class(c: &mut Ctx, id: i64) -> i32 {
+    // The VM's agent does not survive a null object in every command.
+    if id == 0 { c.vm.err = 20; return -1; }
     let mut body = mem.new(16);
     jdwp.wobj(&mut c.vm,&mut body,id);
     let mut r = jdwp.call(&mut c.vm,9,1,&mut body);

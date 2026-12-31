@@ -32,6 +32,7 @@ pub fn is_object(tag: i32) -> bool {
 }
 
 pub fn frame_count(c: &mut debug_core.Ctx, thread: i64) -> i32 {
+    if thread == 0 { c.vm.err = 10; return -1; }
     let mut body = mem.new(16);
     jdwp.wobj(&mut c.vm,&mut body,thread);
     let mut r = jdwp.call(&mut c.vm,11,7,&mut body);
@@ -41,6 +42,7 @@ pub fn frame_count(c: &mut debug_core.Ctx, thread: i64) -> i32 {
 
 fn frame_page(c: &mut debug_core.Ctx, thread: i64, start: i32, count: i32) -> Vec<Frame> {
     let mut out: Vec<Frame> = Vec.new();
+    if thread == 0 { c.vm.err = 10; return out; }
     let mut body = mem.new(32);
     jdwp.wobj(&mut c.vm,&mut body,thread);
     jdwp.w32(&mut body,start);
@@ -68,6 +70,7 @@ pub fn frame(c: &mut debug_core.Ctx, thread: i64, index: i32) -> Frame {
 }
 
 fn thread_name(c: &mut debug_core.Ctx, thread: i64) -> &str {
+    if thread == 0 { return ""; }
     let mut body = mem.new(16);
     jdwp.wobj(&mut c.vm,&mut body,thread);
     let mut r = jdwp.call(&mut c.vm,11,1,&mut body);
@@ -236,6 +239,7 @@ pub fn fields(c: &mut debug_core.Ctx, class: i64) -> Vec<Field> {
 pub fn field_value(c: &mut debug_core.Ctx, object: i64, f: &Field) -> jdwp.Value {
     let mut body = mem.new(32);
     let fixed = (f.mods & 8) != 0;
+    if !fixed && object == 0 { return none(); }
     if fixed { jdwp.wtype(&mut c.vm,&mut body,f.owner); } else { jdwp.wobj(&mut c.vm,&mut body,object); }
     jdwp.w32(&mut body,1);
     jdwp.wfield(&mut c.vm,&mut body,f.id);
@@ -246,6 +250,7 @@ pub fn field_value(c: &mut debug_core.Ctx, object: i64, f: &Field) -> jdwp.Value
 }
 
 pub fn array_length(c: &mut debug_core.Ctx, id: i64) -> i32 {
+    if id == 0 { return -1; }
     let mut body = mem.new(16);
     jdwp.wobj(&mut c.vm,&mut body,id);
     let mut r = jdwp.call(&mut c.vm,13,1,&mut body);
@@ -385,13 +390,15 @@ pub fn visible(c: &mut debug_core.Ctx, f: &Frame) -> Vec<Local> {
         i += 1;
         if r.bad || f.index < start || f.index >= start + length { continue; }
         // Kotlin marks inlined scopes with synthetic variables.
-        if name.starts_with("$i$") || name == "this" { continue; }
+        // Code built without debug information reports nameless slots.
+        if name.is_empty() || name.starts_with("$i$") || name.ends_with("$iv") || name == "this" { continue; }
         out.push(Local { name:name, sig:sig, generic:wide, slot:slot });
     }
     out
 }
 
 pub fn local_value(c: &mut debug_core.Ctx, thread: i64, f: &Frame, l: &Local) -> jdwp.Value {
+    if thread == 0 || !f.ok { return none(); }
     let mut body = mem.new(40);
     jdwp.wobj(&mut c.vm,&mut body,thread);
     jdwp.wframe(&mut c.vm,&mut body,f.id);
@@ -405,6 +412,7 @@ pub fn local_value(c: &mut debug_core.Ctx, thread: i64, f: &Frame, l: &Local) ->
 }
 
 pub fn this_object(c: &mut debug_core.Ctx, thread: i64, f: &Frame) -> i64 {
+    if thread == 0 || !f.ok { return 0; }
     let mut body = mem.new(32);
     jdwp.wobj(&mut c.vm,&mut body,thread);
     jdwp.wframe(&mut c.vm,&mut body,f.id);
@@ -437,6 +445,7 @@ pub fn locals(c: &mut debug_core.Ctx, thread: i64, index: i32) -> &str {
 }
 
 fn element(c: &mut debug_core.Ctx, id: i64, index: i32) -> jdwp.Value {
+    if id == 0 { return none(); }
     let mut body = mem.new(32);
     jdwp.wobj(&mut c.vm,&mut body,id);
     jdwp.w32(&mut body,index);

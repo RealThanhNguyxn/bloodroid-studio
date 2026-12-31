@@ -510,8 +510,3 @@ pub fn lock(path: &str, exclusive: bool, wait: bool) -> i32 {
 pub fn unlock(fd: i32) {
     if fd >= 0 { System.flock(fd,8); System.close(fd); }
 }
-
-// Start a job with caller-owned descriptors (e.g. the debugger's FIFO).
-pub fn launch(args: &Vec<&str>, dir: &str, input: i32, stdout: i32, stderr: i32) -> i32 {
-    launch_fds(args,dir,input,stdout,stderr,true)
-}

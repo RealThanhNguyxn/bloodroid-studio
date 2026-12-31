@@ -48,7 +48,7 @@ test('Ubuntu package installs the desktop app, compiler tools and guest executab
   const mac = path.join(root, 'mac')
   require('../electron/package-app.cjs').stageApp(root, mac, path.join(root, 'build'), 'darwin')
   assert.deepEqual(fs.readdirSync(path.join(mac, 'build')).sort(),
-    ['analysis','builder','deps','device','diagnostics','guest','profiler','router','terminal','tools','vcs','workspace'])
+    ['analysis','builder','debugger','deps','device','diagnostics','guest','profiler','router','terminal','tools','vcs','workspace'])
   const entry = fs.readFileSync(path.join(target, 'usr/share/applications/bloodroid-studio.desktop'), 'utf8')
   const executable = fs.readlinkSync(path.join(target, 'usr/bin/bloodroid-studio'))
   assert.ok(entry.includes('Exec=' + executable + '\n'))

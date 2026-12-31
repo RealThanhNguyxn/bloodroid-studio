@@ -396,6 +396,7 @@ pub fn exception_text(c: &mut debug_core.Ctx, id: i64) -> &str {
 
 // object 0 calls a static method. creating calls a constructor.
 pub fn invoke(c: &mut debug_core.Ctx, p: &mut Run, object: i64, class: i64, method: i64, args: &Vec<jdwp.Value>, creating: bool) -> Val {
+    if p.thread == 0 || class == 0 || method == 0 { return fail(p,"Method calls need a thread stopped at a breakpoint or step"); }
     let mut body = mem.new(64 + args.len() * 9);
     if object != 0 { jdwp.wobj(&mut c.vm,&mut body,object); }
     if object == 0 { jdwp.wtype(&mut c.vm,&mut body,class); }
@@ -611,7 +612,8 @@ fn settle(c: &mut debug_core.Ctx, p: &mut Run, v: Val) -> Val {
     if v.tag != 2 { return v; }
     let class = resolve_class(c,p,v.text);
     if class != 0 { return Val { tag:1, bits:class, text:v.text }; }
-    fail(p,str_concat("Unknown name ",v.text))
+    let parts = debug_core.split(v.text,46);
+    fail(p,str_concat("Unknown name ",if parts.len() > 0 { parts[0] } else { v.text }))
 }
 
 fn getter(prefix: &str, id: &str) -> &str {
