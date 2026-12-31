@@ -27,7 +27,8 @@ projects or close Studio.
   unsaved. Use **Save all** for a change that spans several files.
 - Saves made during a build or another device task share one Apply afterward.
 - A failed build opens the Build panel. Otherwise the open panel stays put.
-- Apply closes the debugger, so saving during a debug session does not apply.
+- Apply closes the debugger, so saves made while debugging share one Apply when
+  the session ends. Choosing **Stop** leaves the app closed and skips it.
 - If the selected device disconnects, Studio saves the file and asks you to
   choose a device again.
 

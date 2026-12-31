@@ -5,16 +5,18 @@ const path = require('node:path')
 const {browserSuite} = require('./browser.cjs')
 const {app} = require('./session.cjs')
 
-async function launch(page, devices = [{serial:'phone',model:'Phone',state:'device'}]) {
+async function launch(page, devices = [{serial:'phone',model:'Phone',state:'device'}], platform = 'linux') {
   await page.route('http://apply.test/**', route => {
     const file = new URL(route.request().url()).pathname.slice(1)
     if (!/^[\w.-]+\.(html|css|js|svg)$/.test(file)) return route.fallback()
     return route.fulfill({path:path.join(app,'web',file)})
   })
-  await page.addInitScript(devices => {
+  await page.addInitScript(({devices,platform}) => {
     let project = {name:'First',key:'first',root:'/First',files:['a.java','b.java']}, revision = 0
-    Object.assign(window, {devices, writes:[], runs:[], hold:false, reply:{ok:true,log:'Deployed'}, debugActive:true})
-    window.bloodroid = {platform:'linux', async request(op, args) {
+    let cancelCheck
+    Object.assign(window, {devices, writes:[], runs:[], checks:[], hold:false, holdCheck:false, holdSave:false,
+      reply:{ok:true,log:'Deployed'}, debugActive:true, tools:{java:true}})
+    window.bloodroid = {platform, async request(op, args) {
       switch (op) {
         case 'open':
           project = {...project,name:'Other',key:'other',root:'/Other'}
@@ -23,21 +25,32 @@ async function launch(page, devices = [{serial:'phone',model:'Phone',state:'devi
         case 'refresh': return project
         case 'read': return {text:'original\n',revision:'initial'}
         case 'analyze':
-        case 'index': return {tokens:[],diagnostics:[],symbols:[]}
+        case 'index':
+        case 'code': return {tokens:[],diagnostics:[],symbols:[]}
+        case 'tools': return tools
+        case 'progress': return {}
+        case 'cancelDiagnostics': return {ok:true}
+        case 'diagnostics':
+          checks.push(args.text)
+          if (holdCheck) await new Promise((_, reject) => { cancelCheck = reject })
+          return {path:args.path,revision:args.revision,diagnostics:[]}
         case 'devices': return {devices:window.devices,avds:[],errors:[],virtual:{state:'stopped'}}
         case 'debug': return {active:debugActive,log:'jdb'}
         case 'save':
           if (window.saveError) throw Error(saveError)
+          if (holdSave) await new Promise(resolve => { window.releaseSave = resolve })
           writes.push(args.path)
           return {revision:String(++revision)}
         case 'execute':
           runs.push(args)
+          // The host cancels a running compiler check when a task starts.
+          cancelCheck?.(Error('Diagnostics cancelled'))
           if (hold) await new Promise(resolve => { window.release = resolve })
           return reply
         default: throw Error('Unexpected request '+op)
       }
     }}
-  }, devices)
+  }, {devices,platform})
   await page.goto('http://apply.test/index.html')
   await page.waitForFunction(() => document.querySelector('#status').textContent === 'Ready')
   await page.waitForFunction(serial => document.querySelector('#device').value === serial, devices[0]?.serial || '')
@@ -170,22 +183,108 @@ browserSuite('Apply on save', browserTest => {
     assert.equal((await actions(page)).length,2)
   })
 
-  browserTest('leaves a debug session attached and resumes when it ends', async page => {
+  browserTest('holds saves made while debugging until the session ends', async page => {
     await launch(page)
     await enable(page)
-    await page.click('[data-action=debug]')
-    await idle(page,1)
-    await page.focus('#editor textarea')
+    const debug = async count => {
+      await page.evaluate(() => { debugActive = true })
+      await page.click('[data-action=debug]')
+      await idle(page,count)
+      await page.focus('#editor textarea')
+      await edit(page)
+      await page.waitForFunction(() => /when debugging ends/.test(document.querySelector('#status').textContent))
+      await settle(page)
+      assert.equal((await actions(page)).length,count)
+    }
+    await debug(1)
     await edit(page)
-    await page.waitForFunction(() => /paused while debugging/.test(document.querySelector('#status').textContent))
-    await settle(page)
-    assert.deepEqual(await actions(page),['debug'])
+    await page.waitForFunction(() => writes.length === 2)
     await page.evaluate(() => { debugActive = false })
+    await idle(page,2)
     await settle(page)
+    assert.deepEqual(await actions(page),['debug','apply'])
+
+    // Stop closes the app. A held save must not start it again.
+    await debug(3)
+    await page.click('[data-action=stop]')
+    await idle(page,4)
     await settle(page)
+    assert.deepEqual((await actions(page)).slice(2),['debug','stop'])
+
+    // Turning the option off forgets the held save, even if it is turned on again.
+    await debug(5)
+    await page.click('#applyOnSave')
+    await page.click('#applyOnSave')
+    assert.equal(await pressed(page),'true')
+    await page.evaluate(() => { debugActive = false })
+    await page.waitForTimeout(600)
+    assert.equal((await actions(page)).length,5)
+  })
+
+  browserTest('runs the editor compiler check after the build, not beside it', async page => {
+    await launch(page)
+    await enable(page)
+    await page.evaluate(() => { hold = true })
+    await edit(page)
+    await page.waitForFunction(() => runs.length === 1)
+    // The editor asks for a check 1,050 ms after the last edit.
+    await page.waitForTimeout(1400)
+    assert.deepEqual(await page.evaluate(() => checks),[])
+    await page.evaluate(() => { hold = false; release() })
+    await page.waitForFunction(() => checks.length === 1)
+    assert.match(await page.evaluate(() => checks[0]),/^xoriginal/)
+
+    // A build cancels a check that is already running. It starts again afterwards.
+    await page.evaluate(() => { holdCheck = true })
+    await page.keyboard.type('y')
+    await page.waitForFunction(() => checks.length === 2)
+    await page.evaluate(() => { holdCheck = false })
+    await page.keyboard.press('Control+s')
+    await idle(page,2)
+    await page.waitForFunction(() => checks.length === 3)
+    assert.equal(await page.evaluate(() => checks[2]),await page.evaluate(() => checks[1]))
+    await page.waitForTimeout(1200)
+    assert.equal(await page.evaluate(() => checks.length),3)
+  })
+
+  browserTest('does not report a build into a project opened meanwhile', async page => {
+    await launch(page)
+    await enable(page)
+    // Studio blocks project changes during a build, but not a dialog that was
+    // already open when the save finished and its Apply started.
+    await page.evaluate(() => { hold = holdSave = true })
+    await edit(page)
+    await page.waitForFunction(() => window.releaseSave)
+    await page.click('#project')
+    await page.click('#openProject')
+    await page.fill('input[name=root]','/Other')
+    await page.evaluate(() => releaseSave())
+    await page.waitForFunction(() => runs.length === 1)
+    await page.click('#submit')
+    await page.waitForFunction(() => document.title.startsWith('Other') &&
+      document.querySelector('#status').textContent === 'Ready')
+    await page.evaluate(() => { reply = {ok:false,log:'First failed'}; release() })
+    await idle(page,1)
+    await settle(page)
+    assert.equal(await page.locator('[data-tool].active').count(),0)
+    assert.equal(await page.textContent('#status'),'Ready')
+    await page.click('[data-tool=Build]')
+    assert.doesNotMatch(await page.innerText('#output'),/First failed/)
+  })
+
+  browserTest('opens setup on macOS when a failed build is missing tools', async page => {
+    await launch(page,undefined,'darwin')
+    await enable(page)
+    const setup = () => page.evaluate(() => document.querySelector('#setup').open)
+    await page.evaluate(() => { reply = {ok:false,log:'a.java:1: error'} })
+    await edit(page)
+    await idle(page,1)
+    await settle(page)
+    assert.equal(await setup(),false)
+    await page.evaluate(() => { tools = {java:false} })
     await edit(page)
     await idle(page,2)
-    assert.deepEqual(await actions(page),['debug','apply'])
+    await page.waitForFunction(() => document.querySelector('#setup').open)
   })
 
   browserTest('never picks a replacement device and turns off with the project', async page => {

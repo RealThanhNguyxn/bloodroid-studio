@@ -15,7 +15,7 @@ const mac = window.bloodroid?.platform==='darwin'
 const basename = path => path.split('/').at(-1)
 const ext = path => path.split('.').at(-1)
 const tabs = new Map(), folded = new Set(), resources = new Map()
-let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running
+let project, current, layout, panel = 'Project', tool, trusted, compilerTrusted, running, building
 let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:[]}
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
 // A project beyond the listing limit is browsed one folder at a time.
@@ -86,7 +86,8 @@ function requestTrust(callback) {
 }
 const intelligence = createIntelligence({
   editor,api,tabs,getCurrent:()=>current,getProject:()=>project,openFile,drawTabs,
-  problems,preview,analyze,status,warn,isTrusted:()=>!!(trusted || compilerTrusted),requestTrust
+  problems,preview,analyze,status,warn,isTrusted:()=>!!(trusted || compilerTrusted),requestTrust,
+  isBuilding:()=>building
 })
 $('codeActions').onclick = () => intelligence.action('actions')
 const terminal = createTerminal({node,button,warn,getProject:()=>project})
@@ -816,7 +817,7 @@ function debug(command,delay=70) {
     if (result.active) {
       const visible = tool === 'Debug' && !document.hidden
       debugTimer = setTimeout(()=>debug('',Math.min(250,delay*2)),visible ? delay : 1500)
-    }
+    } else applyHeld()
   })
   debugQueue = next.catch(warn)
 }
@@ -835,6 +836,7 @@ function trustBuild(label,callback) {
 }
 function setApplyOnSave(on) {
   applyOnSave = on
+  applyQueued = false
   $('applyOnSave').setAttribute('aria-pressed',on)
   $('applyOnSave').title = on ? 'Stop applying on save' : 'Apply on save (may reinstall and restart the app)'
 }
@@ -844,13 +846,24 @@ $('applyOnSave').onclick = () => {
   if (trusted) return setApplyOnSave(true)
   trustBuild('Trust & apply on save',() => setApplyOnSave(true))
 }
-// Saves made while a task is running share one Apply after it finishes.
+// Saves made during a task or a debug session share one Apply when it ends.
 function applySaved() {
   if (!applyOnSave) return
-  if (running) applyQueued = true
-  else if (debugging) status('Saved. Apply on save is paused while debugging.')
-  else if (!$('device').value) warn('Saved. Select a connected device to apply changes.')
+  if (running || debugging) {
+    applyQueued = true
+    if (!running) status('Saved. Studio applies it when debugging ends.')
+  } else if (!$('device').value) warn('Saved. Select a connected device to apply changes.')
   else execute('apply',undefined,undefined,true)
+}
+function applyHeld() {
+  if (!applyQueued) return
+  applyQueued = false
+  applySaved()
+}
+async function missingTools() {
+  const tools = await api('tools')
+  const kotlin = project.partial || project.files.some(p => p.endsWith('.kt'))
+  if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) return kotlin ? 'kotlin' : 'java'
 }
 async function execute(action,avd,emulatorSerial,auto) {
   if (running) return
@@ -859,12 +872,9 @@ async function execute(action,avd,emulatorSerial,auto) {
   if (!serial && !['build','emulator'].includes(action)) return requestDevice()
   if (mac && build && !auto) {
     const key = project.key
-    const tools = await api('tools')
+    const missing = await missingTools()
     if (key !== project.key || running) return
-    const kotlin = project.partial || project.files.some(p => p.endsWith('.kt'))
-    if (!tools.gradle && (!tools.java || (kotlin && !tools.kotlin))) {
-      return setup.open(kotlin ? 'kotlin' : 'java')
-    }
+    if (missing) return setup.open(missing)
   }
   const buildKey = project.key
   if (build && !trusted) return trustBuild('Trust & '+action,() => execute(action,avd))
@@ -872,22 +882,28 @@ async function execute(action,avd,emulatorSerial,auto) {
   const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug'})[action] || 'Build'
   if (['run','stop','debug','apply'].includes(action)) {
     stopDebugPolling()
-    debugging = false
+    // Stop leaves the app closed. The others install the held saves themselves.
+    debugging = applyQueued = false
   }
   let ok = false
+  // An open project dialog can switch projects during an automatic Apply.
+  const relevant = () => !build || project.key === buildKey
   // An automatic Apply leaves the open panel alone until there is a failure.
   const visible = () => !auto || tool === destination
   document.body.classList.add('busy')
   running = true
+  building = build
   for (const b of all('[data-action]')) b.disabled = true
   try {
     // An automatic Apply builds what was saved and leaves other edited tabs alone.
     if (build && !auto) await saveAll()
-    if (project.key !== buildKey) return
+    if (!relevant()) return
     status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
     if (visible()) showTool(destination)
+    intelligence.pause()
     const result = await api('execute',{action,serial,trust:trusted,avd,confirm:action==='emulator-stop'})
+    if (!relevant()) return
     ok = result.ok
     status(ok ? action+' completed' : action+' failed')
     logs[destination] = result.log
@@ -900,25 +916,29 @@ async function execute(action,avd,emulatorSerial,auto) {
       }
     }
     if (!result.ok && result.log.includes('Kotlin tools missing or damaged')) setup.open('kotlin')
+    else if (!result.ok && mac && auto) {
+      // Only a failed automatic Apply pays for the check a manual build makes first.
+      const missing = await missingTools().catch(() => {})
+      if (missing && relevant()) setup.open(missing)
+    }
     if (action === 'debug' && result.ok) {
       debugging = true
       debug('')
     }
   } catch (error) {
+    if (!relevant()) return
     status(action+' failed')
     logs[destination] = error.message
   } finally {
-    running = false
+    running = building = false
     document.body.classList.remove('busy')
     for (const b of all('[data-action]')) b.disabled = false
-    if (visible() || !ok) {
+    if (relevant() && (visible() || !ok)) {
       showTool(destination)
       $('output').scrollTop = $('output').scrollHeight
     }
-    if (applyQueued) {
-      applyQueued = false
-      applySaved()
-    }
+    applyHeld()
+    intelligence.resume()
   }
 }
 for (const b of all('[data-action]')) b.onclick = () => execute(b.dataset.action)
