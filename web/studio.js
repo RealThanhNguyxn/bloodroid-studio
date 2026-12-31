@@ -4,6 +4,7 @@ import {icon} from './icons.js'
 import {renderPreview,renderComposePreview} from './preview.js'
 import {createIntelligence} from './intelligence.js'
 import {createProfiler} from './profiler.js'
+import {createDebugger} from './debugger.js'
 import {createWireless} from './wireless.js'
 import {createTerminal} from './terminal.js'
 import {createVcs} from './vcs.js'
@@ -20,7 +21,7 @@ let index = {symbols:[],diagnostics:[]}, inventory = {devices:[],avds:[],errors:
 let toastTimer, searchTimer, analysisTimer, generation = 0, lookup = 0, scan = 0
 // A project beyond the listing limit is browsed one folder at a time.
 let folders = new Map(), listed = new Set(), paths = new Set()
-let logs = {}, debugTimer, debugEpoch = 0, debugQueue = Promise.resolve(), debugging
+let logs = {}
 let applyOnSave, applyQueued
 
 function node(tag, text = '', cls = '') {
@@ -73,7 +74,9 @@ const editor = createEditor($('editor'), {
     $('position').textContent = line+' : '+column
     if (current) Object.assign(current,{line,column})
   },
-  onSave() { save([current]) }
+  onSave() { save([current]) },
+  onBreakpoint(line,menu,rect) { debugSession.toggle(line,menu,rect) },
+  onLines(start,removed,added) { debugSession.shifted(start,removed,added) }
 })
 function requestTrust(callback) {
   if (trusted || compilerTrusted) return callback()
@@ -182,6 +185,7 @@ async function openFile(path, line, column, length) {
     if (current) current.view = editor.getViewState()
     current = file
     editor.setText(file.text,path,file.view)
+    debugSession.opened()
     intelligence.changed(file)
     if (file.info) editor.setAnalysis(file.info)
     analyze(file)
@@ -600,19 +604,19 @@ async function loadProject(info) {
   ++scan
   indexing()
   clearTimeout(analysisTimer)
-  stopDebugPolling()
   wireless.close()
   profiler.reset()
   endScreen()
   project = info
   paths = new Set(info.files || [])
+  debugSession.reset()
   folders = new Map()
   listed = new Set()
   $('home').hidden = !!info.root
   document.body.classList.toggle('starting',!info.root)
   if (!info.root) return setup.welcome()
   refreshDevices()
-  trusted = compilerTrusted = debugging = false
+  trusted = compilerTrusted = false
   setApplyOnSave(false)
   tabs.clear()
   resources.clear()
@@ -640,6 +644,11 @@ async function loadProject(info) {
 let screenSession, bootTimer, deviceQuery = 0
 const profiler = createProfiler({api,node,button,warn,getSerial:()=>$('device').value})
 const wireless = createWireless({api,refreshDevices})
+const debugSession = createDebugger({
+  api,node,button,icon,warn,status,editor,openFile,tabs,execute,
+  getProject:()=>project,getCurrent:()=>current,getPaths:()=>paths,
+  reveal:()=>{ if (tool !== 'Debug') showTool('Debug') },onEnd:applyHeld
+})
 function endScreen() {
   screenSession?.close()
   screenSession = null
@@ -726,6 +735,7 @@ function showTool(name) {
   if (tool === 'Terminal') return terminal.mount(output)
   if (tool === 'Problems') return problems()
   if (tool === 'Profiler') return profiler.mount(output)
+  if (tool === 'Debug') return debugSession.mount(output)
   const actions = node('div','','actions')
   output.append(actions)
   if (tool === 'Devices') {
@@ -780,46 +790,12 @@ function showTool(name) {
     for (const msg of inventory.errors) if (msg!==inventory.adbError) output.append(hint(msg))
   }
   if (tool === 'Logcat') actions.append(button('Read latest logs',()=>execute('logcat'),'primary'))
-  if (tool === 'Debug') {
-    for (const cmd of ['suspend','resume','threads','where','locals','step','next','cont','exit']) {
-      actions.append(button(cmd,()=>debug(cmd)))
-    }
-    actions.append(button('Breakpoint here',()=>{
-      if (!current?.path.endsWith('.java')) return warn('Place the cursor on a Java statement.')
-      const pkg = current.text.match(/\bpackage\s+([\w.]+)\s*;/)?.[1]
-      if (pkg) debug('stop at '+pkg+'.'+basename(current.path).slice(0,-5)+':'+(current.line||1))
-    }))
-  }
   if (tool === 'Build') {
     actions.append(button('Build APK',()=>execute('build')))
     if ($('device').value) actions.append(button('Apply changes',()=>execute('apply'),'secondary'))
     if ($('device').value) actions.append(button('View screen',viewScreen,'secondary'))
   }
   output.append(node('pre',logs[tool] || '','log'))
-}
-function stopDebugPolling() {
-  clearTimeout(debugTimer)
-  debugEpoch++
-}
-function debug(command,delay=70) {
-  stopDebugPolling()
-  const epoch = debugEpoch, projectKey = project.key
-  const next = debugQueue.then(async () => {
-    if (project.key !== projectKey || (epoch !== debugEpoch && !command)) return
-    const result = await api('debug',{command})
-    if (epoch !== debugEpoch) return
-    debugging = result.active
-    logs.Debug = result.log
-    if (tool === 'Debug') {
-      $('output').querySelector('pre').textContent = logs.Debug
-      $('output').scrollTop = $('output').scrollHeight
-    }
-    if (result.active) {
-      const visible = tool === 'Debug' && !document.hidden
-      debugTimer = setTimeout(()=>debug('',Math.min(250,delay*2)),visible ? delay : 1500)
-    } else applyHeld()
-  })
-  debugQueue = next.catch(warn)
 }
 function requestDevice() {
   showTool('Devices')
@@ -849,7 +825,7 @@ $('applyOnSave').onclick = () => {
 // Saves made during a task or a debug session share one Apply when it ends.
 function applySaved() {
   if (!applyOnSave) return
-  if (running || debugging) {
+  if (running || debugSession.active()) {
     applyQueued = true
     if (!running) status('Saved. Studio applies it when debugging ends.')
   } else if (!$('device').value) warn('Saved. Select a connected device to apply changes.')
@@ -879,12 +855,10 @@ async function execute(action,avd,emulatorSerial,auto) {
   const buildKey = project.key
   if (build && !trusted) return trustBuild('Trust & '+action,() => execute(action,avd))
   const emulator = ['emulator','emulator-connect','emulator-stop'].includes(action)
-  const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug'})[action] || 'Build'
-  if (['run','stop','debug','apply'].includes(action)) {
-    stopDebugPolling()
-    // Stop leaves the app closed. The others install the held saves themselves.
-    debugging = applyQueued = false
-  }
+  const destination = emulator ? 'Devices' : ({logcat:'Logcat',debug:'Debug',attach:'Debug'})[action] || 'Build'
+  const debugs = destination === 'Debug'
+  // Stop leaves the app closed. The others install the held saves themselves.
+  if (['run','stop','debug','apply'].includes(action)) applyQueued = false
   let ok = false
   // An open project dialog can switch projects during an automatic Apply.
   const relevant = () => !build || project.key === buildKey
@@ -900,6 +874,9 @@ async function execute(action,avd,emulatorSerial,auto) {
     if (!relevant()) return
     status(build && serial==='@studio' && action!=='build'?'Building and deploying… First install may take several minutes.':action+' in progress…')
     logs[destination] = build?'Building debug APK…':'Contacting Android tools…'
+    // Breakpoints reach the session before the app runs its first line.
+    if (debugs) await debugSession.begin()
+    if (!relevant()) return
     if (visible()) showTool(destination)
     intelligence.pause()
     const result = await api('execute',{action,serial,trust:trusted,avd,confirm:action==='emulator-stop'})
@@ -907,6 +884,7 @@ async function execute(action,avd,emulatorSerial,auto) {
     ok = result.ok
     status(ok ? action+' completed' : action+' failed')
     logs[destination] = result.log
+    if (debugs) debugSession.end(result)
     if (emulator && result.ok) {
       if (action==='emulator-stop' && screenSession?.serial===serial) endScreen()
       await refreshDevices()
@@ -921,14 +899,11 @@ async function execute(action,avd,emulatorSerial,auto) {
       const missing = await missingTools().catch(() => {})
       if (missing && relevant()) setup.open(missing)
     }
-    if (action === 'debug' && result.ok) {
-      debugging = true
-      debug('')
-    }
   } catch (error) {
     if (!relevant()) return
     status(action+' failed')
     logs[destination] = error.message
+    if (debugs) debugSession.end({ok:false,log:error.message})
   } finally {
     running = building = false
     document.body.classList.remove('busy')
@@ -957,7 +932,8 @@ document.addEventListener('keydown',e=>{
   else if (mod && key === 'g') $('position').click()
   else if (mod && key === 'b') execute('build')
   else if (mod && key === 'w' && current) closeTab(current)
-  else if (key === 'f5') execute('run')
+  else if (key === 'f5') execute(e.shiftKey?'debug':'run')
+  else if (debugSession.key(e)) {}
   else if (e.altKey && key === '1') showSide('Project',true)
   else if (key === 'escape') { $('menu').hidden = true; showTool(null) }
   else return
