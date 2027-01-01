@@ -649,7 +649,7 @@ test('Gradle import runs once and again only after a build file changes', t => {
   assert.ok(args.includes('--init-script') && args.includes(path.join(app, 'template/model.init.gradle')) && args.includes('help'))
   assert.ok(args.some(a => a.startsWith('-Dbloodroid.model.plugins=com.android.application ')))
   // The import is one short run on a bounded heap and never reuses a stale configuration.
-  assert.ok(args.includes('--no-daemon') && args.some(a => a.startsWith('-Dorg.gradle.jvmargs=-Xmx2g')) && args.includes('-Dorg.gradle.configuration-cache=false'))
+  assert.ok(args.includes('--no-daemon') && args.some(a => a.startsWith('-Dorg.gradle.jvmargs=-Xmx1g')) && args.includes('-Dorg.gradle.configuration-cache=false'))
 
   // The cached model answers from now on. Gradle never runs again for these files.
   const after = call()

@@ -69,7 +69,9 @@ native.
 Importing runs the project's `gradlew`, or the managed Gradle, with
 `template/model.init.gradle` and the `help` task. The init script writes the
 same JSON from the configured projects. It needs project trust, because
-Gradle runs the build scripts. Projects the reader understood keep the native
+Gradle runs the build scripts. The run uses no daemon and a 1 GB heap,
+whatever the project requests, so nothing stays in memory afterwards.
+Projects the reader understood keep the native
 model; the others take the Gradle model. A failed import changes nothing and
 returns the Gradle output.
 

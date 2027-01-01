@@ -274,7 +274,7 @@ pub fn import(req: &str) -> &str {
     args.push("--console=plain");
     // One short run on a small heap: no daemon stays behind, whatever the project asks for.
     args.push("--no-daemon");
-    args.push("-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8");
+    args.push("-Dorg.gradle.jvmargs=-Xmx1g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8");
     args.push("-Dkotlin.daemon.jvm.options=-Xmx1g");
     // The export reads every project from one place, which the configuration cache and isolated projects reject.
     args.push("-Dorg.gradle.configuration-cache=false");
