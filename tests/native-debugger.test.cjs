@@ -64,7 +64,8 @@ function fixture(t) {
   const env = {
     BS_BIN:bin, BS_SESSION:root, BS_DATA:root, HOME:root, PATH:root + path.delimiter + process.env.PATH,
     BS_PROJECT:root, BS_ADB:join('adb'), RECORD:join('events'), MAPPING:join('mapping'),
-    PHONES:'phone device model:Pixel_6'
+    PHONES:'phone device model:Pixel_6', BS_ANDROID_JAR:process.env.BS_TEST_ANDROID_JAR || join('missing.jar'),
+    BS_R8:process.env.BS_TEST_R8 || ''
   }
   fs.writeFileSync(join('artifact.json'), JSON.stringify({ok:true, apk:join('a.apk'), package:'org.example', activity:'.MainActivity'}))
   fs.writeFileSync(join('adb'), '#!' + process.execPath + `
@@ -241,6 +242,19 @@ test('breakpoints, frames, variables, stepping and evaluation on a live JVM', as
   assert.equal(lambda.complex, true)
   // A call leaves the thread where it was.
   assert.equal(f.debug('frames', {start:0, count:1}).frames[0].line, at)
+  // A breakpoint inside the called method does not hold the call.
+  setBreakpoints(f, [breakpoint(at), breakpoint(line('return n * 2'))])
+  assert.equal(value(f, 'twice(21)').value, '42')
+  assert.equal(f.debug('frames').total, 2)
+  setBreakpoints(f, [breakpoint(at)])
+  if (!process.env.BS_TEST_ANDROID_JAR) {
+    assert.match(f.debug('eval', {expression:'names.stream().count()', frame:0, compile:true}).failed, /Set up the Android platform/)
+  } else {
+    // The compiler sees this JVM's classes as generated stubs. Only Android can load the result.
+    assert.match(f.debug('eval', {expression:'this.names.stream().map(x -> x.lengthh()).count()', frame:0, compile:true}).failed, /cannot find symbol.*lengthh/)
+    assert.match(f.debug('eval', {expression:'this.names.stream().map(x -> x.length() + Probe.greet(label).length() + mode.ordinal()).count()', frame:0, compile:true}).failed, /needs Android 8/)
+    assert.equal(fs.readdirSync(f.root).filter(name => name.startsWith('debug-eval-')).length, 0)
+  }
 
   // Step over, into and out.
   state = f.debug('step', {kind:'over'})
@@ -304,6 +318,8 @@ test('conditions, exception breakpoints and a class that loads later', async t =
 }
 `
   await jvm(t, f, 'Late', late)
+  // Another tool already forwards this app. The session uses it and leaves it.
+  fs.writeFileSync(f.env.MAPPING, 'theirs')
   // The breakpoints exist before the session and before their class loads.
   const helper = {path:'src/Late.java', line:5, classes:['Late'], enabled:true}
   setBreakpoints(f, [{...helper, condition:'sum == 19 && a > 2'}, {...helper, line:4, enabled:false}])
@@ -332,5 +348,6 @@ test('conditions, exception breakpoints and a class that loads later', async t =
   state = await until(f, s => !s.active)
   assert.equal(state.status, 'ended')
   assert.match(state.log, /The app exited|The app disconnected/)
-  assert.equal(fs.existsSync(f.env.MAPPING), false)
+  assert.equal(fs.readFileSync(f.env.MAPPING, 'utf8'), 'theirs')
+  assert.equal(f.actions().some(a => a[2] === 'forward' && a[3] !== '--list'), false)
 })

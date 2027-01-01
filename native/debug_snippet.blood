@@ -723,6 +723,29 @@ fn part(b: u8) -> bool {
     (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b == 36 || b == 46
 }
 
+// True when the expression uses this name on its own, not after a dot.
+fn bare(source: &str, name: &str) -> bool {
+    let n = str_len(source) as usize;
+    let m = str_len(name) as usize;
+    let p = mem.ptr(source);
+    let mut i: usize = 0;
+    while i < n {
+        let b = mem.byte(p,i);
+        if b == 34 || b == 39 {
+            i += 1;
+            while i < n && mem.byte(p,i) != b { if mem.byte(p,i) == 92 { i += 1; } i += 1; }
+            i += 1;
+            continue;
+        }
+        if !part(b) { i += 1; continue; }
+        let start = i;
+        while i < n && part(mem.byte(p,i)) && mem.byte(p,i) != 46 { i += 1; }
+        if i == start { i += 1; continue; }
+        if i - start == m && mem.is(mem.at(p,start),m,name) && (start == 0 || mem.byte(p,start - 1) != 46) { return true; }
+    }
+    false
+}
+
 // Class names the expression writes itself, such as a constructor call.
 // A bare name is looked up in the frame's package.
 fn mentioned(plan: &mut Plan, c: &mut debug_core.Ctx, source: &str, package: &str) {
@@ -934,6 +957,33 @@ pub fn evaluate(c: &mut debug_core.Ctx, thread: i64, index: i32, source: &str) -
         values.push(value);
     }
 
+    // A field the expression names on its own is handed in by value, so
+    // private fields read the same way they do in the source file.
+    let members = debug_inspect.fields(c,p.frame.class);
+    let mut extra = 0;
+    let mut f: usize = 0;
+    while f < members.len() && extra < 16 {
+        let name = members[f].name;
+        let fixed = (members[f].mods & 8) != 0;
+        f += 1;
+        if !ident(name) || (!fixed && me == 0) || !bare(expression,name) { continue; }
+        let mut taken = false;
+        let mut j: usize = 0;
+        while j < names.len() { if names[j] == name { taken = true; } j += 1; }
+        if taken { continue; }
+        let value = debug_inspect.field_value(c,if fixed { 0 } else { me },&members[f - 1]);
+        if value.tag == 0 { continue; }
+        let mut s = cursor(if members[f - 1].generic.is_empty() { members[f - 1].sig } else { members[f - 1].generic });
+        let mut text = one(&mut plan,c,&mut s,0,kt);
+        if text.is_empty() { text = if kt { "Any" } else { "java.lang.Object" }; }
+        names.push(name);
+        if params.len() > 0 { params.push_str(", "); }
+        if kt { params.push_str(json.cat("`",name,"`: ")); params.push_str(text); }
+        else { params.push_str(text); params.push_str(" "); params.push_str(name); }
+        values.push(value);
+        extra += 1;
+    }
+
     let work = debug_core.path(str_concat("debug-eval-",i64_to_string(sys.now_ms())));
     if !sys.mkdirs(sys.join(work,"src")) || !sys.mkdirs(sys.join(work,"out")) || !sys.mkdirs(sys.join(work,"stubs")) {
         return failed("Could not stage the expression");
@@ -948,14 +998,14 @@ pub fn evaluate(c: &mut debug_core.Ctx, thread: i64, index: i32, source: &str) -
     let mut text = String.new();
     if kt {
         text.push_str("@file:Suppress(\"UNCHECKED_CAST\", \"PLATFORM_CLASS_MAPPED_TO_KOTLIN\", \"DEPRECATION\")\n");
-        text.push_str("package bloodroid.eval\n");
+        if !package.is_empty() { text.push_str("package bloodroid.eval\n"); }
         if shared && !package.is_empty() { text.push_str(json.cat("import ",package,".*\n")); }
         text.push_str(json.cat("fun bloodroidEval(",params.as_str(),"): Any? = "));
         text.push_str(if receiver { "with(`$receiver`) {\n" } else { "run {\n" });
         text.push_str(expression);
         text.push_str("\n}\n");
     } else {
-        text.push_str("package bloodroid.eval;\n");
+        if !package.is_empty() { text.push_str("package bloodroid.eval;\n"); }
         if shared && !package.is_empty() { text.push_str(json.cat("import ",package,".*;\n")); }
         text.push_str("public class BloodroidEval {\n  public static java.lang.Object bloodroidEval(");
         text.push_str(params.as_str());
@@ -1036,7 +1086,9 @@ pub fn evaluate(c: &mut debug_core.Ctx, thread: i64, index: i32, source: &str) -
 
     // Its own package: no breakpoint or class request of the session matches
     // it, so loading it cannot stop the thread that is evaluating.
-    let class = load(c,&mut p,&mut dex,parent,if kt { "bloodroid.eval.BloodroidEvalKt" } else { "bloodroid.eval.BloodroidEval" });
+    // A class without a package can only be named from the same place.
+    let entry = if kt { "BloodroidEvalKt" } else { "BloodroidEval" };
+    let class = load(c,&mut p,&mut dex,parent,if package.is_empty() { entry } else { str_concat("bloodroid.eval.",entry) });
     if class == 0 { return failed(p.fail); }
     let method = method_id(c,class,1,"bloodroidEval","");
     if method == 0 { return failed("The app could not load the compiled expression"); }
