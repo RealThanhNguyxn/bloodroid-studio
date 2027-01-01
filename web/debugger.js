@@ -168,7 +168,7 @@ export function createDebugger({api, node, button, icon, warn, status, editor, o
   async function show(place, top) {
     const path = resolve(place)
     exec = path && place.line > 0 ? {path, line:place.line, top} : null
-    if (exec) await openFile(path, place.line).catch(warn)
+    if (exec) await openFile(path, place.line, 1).catch(warn)
     gutter()
   }
   function clearStop() {
@@ -178,9 +178,14 @@ export function createDebugger({api, node, button, icon, warn, status, editor, o
   }
   async function ask(command, more = {}) {
     const mine = epoch, held = stop
-    const answer = await api('debug', {command, ...more})
-    if (mine !== epoch || (held !== stop && command !== 'threads')) return null
-    return answer
+    const current = () => mine === epoch && (held === stop || command === 'threads')
+    let answer
+    try { answer = await api('debug', {command, ...more}) } catch (error) {
+      // The app moved on while this was on its way. Its answer no longer matters.
+      if (current()) throw error
+      return null
+    }
+    return current() ? answer : null
   }
   async function loadFrames() {
     const answer = await ask('frames', {thread, start:frames.length, count:limits.frames}).catch(warn)
@@ -411,7 +416,7 @@ export function createDebugger({api, node, button, icon, warn, status, editor, o
       on.title = 'Enabled'
       on.onchange = () => { b.enabled = on.checked; sync() }
       const known = state.active && verified.get(b.path + ':' + b.line)
-      const name = button(fileName(b.path) + ':' + b.line, () => openFile(b.path, b.line))
+      const name = button(fileName(b.path) + ':' + b.line, () => openFile(b.path, b.line, 1))
       name.title = known && !known.verified ? known.note || 'Not reached yet. Its class is not loaded.' : b.path
       if (known && !known.verified && b.enabled) name.classList.add('dbg-pending')
       const cond = button(b.condition ? 'if ' + b.condition : 'Add condition', event => edit(b, event.currentTarget.getBoundingClientRect()), 'dbg-cond')
@@ -432,7 +437,8 @@ export function createDebugger({api, node, button, icon, warn, status, editor, o
     u.results.replaceChildren()
     for (const r of results) {
       const item = variable(r, 0)
-      if (r.complex && !r.compiled) {
+      // Anything the built-in evaluator cannot answer may be tried with the compiler.
+      if (r.failed && !r.compiled && !/^Threw /.test(r.failed)) {
         const compile = button('Compile and evaluate', async () => {
           compile.disabled = true
           const v = await evaluate(r.name, true)
