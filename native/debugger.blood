@@ -154,7 +154,7 @@ fn dispatch(op: &str, req: &str) -> &str {
 
 fn main() -> i32 {
     if !sys.env("BS_SESSION").starts_with("/") { println_str(json.error("Missing Studio session")); return 0; }
-    if args_count() == 7 && args_get(1) == "--monitor" { return debug_monitor.run(); }
+    if (args_count() == 7 || args_count() == 8) && args_get(1) == "--monitor" { return debug_monitor.run(); }
     if args_count() != 2 { println_str(json.error("Missing debugger operation")); return 0; }
     let req = json.read();
     if !json.valid(req) || !device_text.trim(req).starts_with("{") {

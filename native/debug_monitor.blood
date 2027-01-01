@@ -13,6 +13,7 @@ bridge "C" MonOS {
     fn poll(fds: *mut i32, n: i32, ms: i32) -> i32;
     fn write(fd: i32, src: *const u8, n: i64) -> i64;
     fn signal(number: i32, handler: i64) -> i64;
+    fn execv(path: *const u8, args: *mut u8) -> i32;
 }
 
 struct Cfg {
@@ -30,6 +31,8 @@ struct Mon {
     waiter: i32,
     seq: i32,
     round: i32,
+    spins: i32,
+    lock: i32,
     field: usize,
     method: usize,
     object: usize,
@@ -243,12 +246,36 @@ fn serve(m: &mut Mon, cfg: &Cfg) {
     sys.close(conn);
 }
 
+// The runtime never returns memory, and each wake-up leaves a little behind.
+// Every so often the monitor starts itself again over the same sockets. What
+// it knows is a handful of integers, so nothing is lost and it stays small.
+fn renew(m: &mut Mon, cfg: &Cfg) {
+    let mut b = mem.new(160);
+    let values = [m.fd as i64, m.listen as i64, m.stash as i64, m.waiter as i64, m.seq as i64, m.round as i64, m.lock as i64,
+        m.field as i64, m.method as i64, m.object as i64, m.kind as i64, m.frame as i64];
+    let mut i: usize = 0;
+    while i < 12 {
+        if i > 0 { mem.push(&mut b,44); }
+        mem.put(&mut b,i64_to_string(values[i]));
+        i += 1;
+    }
+    let program = sys.c(sys.join(sys.env("BS_BIN"),"debugger"));
+    let mut argv = [@unsafe { program as usize }, @unsafe { sys.c("--monitor") as usize },
+        @unsafe { sys.c(if cfg.launch { "launch" } else { "attach" }) as usize }, @unsafe { sys.c(cfg.serial) as usize },
+        @unsafe { sys.c(cfg.adb) as usize }, @unsafe { sys.c(cfg.cwd) as usize }, @unsafe { sys.c(cfg.package) as usize },
+        @unsafe { sys.c(mem.text(&mut b)) as usize }, 0usize];
+    MonOS.execv(program,&mut argv as *mut u8);
+    // Still the old image: carry on and try again later.
+    m.spins = 0;
+}
+
 fn gone(m: &mut Mon) -> bool {
     MonOS.access(m.stop,0) == 0 || MonOS.access(m.root,0) != 0
 }
 
 // One wake-up. Keeps address-taken locals out of the long-lived loop.
 fn tick(m: &mut Mon, cfg: &Cfg, ms: i32) {
+    m.spins += 1;
     if m.fd >= 0 && sys.seek(m.stash,0,2) > 0 {
         let code = fork_child(m,cfg,4,-1);
         note(m,code);
@@ -257,6 +284,7 @@ fn tick(m: &mut Mon, cfg: &Cfg, ms: i32) {
     let mut fds = [m.fd, 1, m.listen, 1];
     let n = MonOS.poll(&mut fds as *mut i32,2,ms);
     if n <= 0 {
+        m.spins -= 1;
         if gone(m) { m.done = true; }
         return;
     }
@@ -296,9 +324,38 @@ fn connect(m: &mut Mon, cfg: &Cfg) -> bool {
     true
 }
 
+fn finish_run(m: &mut Mon, cfg: &Cfg) -> i32 {
+    while !m.done {
+        if m.spins >= 128 { renew(m,cfg); }
+        tick(m,cfg,1000);
+    }
+    fork_child(m,cfg,6,-1);
+    note(m,3);
+    if m.fd >= 0 { sys.close(m.fd); }
+    sys.close(m.listen);
+    sys.close(m.stash);
+    sys.remove(debug_core.path("debug.sock"));
+    sys.remove(debug_core.path("debug.events"));
+    sys.unlock(m.lock);
+    0
+}
+
 pub fn run() -> i32 {
     let cfg = Cfg { launch:args_get(2) == "launch", serial:args_get(3), adb:args_get(4), cwd:args_get(5), package:args_get(6) };
     if !device_text.serial(cfg.serial) || !device_text.java_name(cfg.package,true) || !cfg.adb.starts_with("/") { return 2; }
+    let stop = sys.c(debug_core.path("debug.stop"));
+    let root = sys.c(sys.env("BS_SESSION"));
+    if args_count() == 8 {
+        // Started again by renew() over the sockets it already had.
+        let v = debug_core.split(args_get(7),44);
+        if v.len() != 12 { return 2; }
+        let mut m = Mon { fd:debug_core.num(v[0]) as i32, listen:debug_core.num(v[1]) as i32, stash:debug_core.num(v[2]) as i32,
+            waiter:debug_core.num(v[3]) as i32, seq:debug_core.num(v[4]) as i32, round:debug_core.num(v[5]) as i32, spins:0,
+            lock:debug_core.num(v[6]) as i32, field:debug_core.num(v[7]) as usize, method:debug_core.num(v[8]) as usize,
+            object:debug_core.num(v[9]) as usize, kind:debug_core.num(v[10]) as usize, frame:debug_core.num(v[11]) as usize,
+            stop:stop, root:root, done:false };
+        return finish_run(&mut m,&cfg);
+    }
     let lock = sys.lock(debug_core.path("debug.lock"),true,false);
     if lock < 0 { return 3; }
     MonOS.signal(13,1);
@@ -308,8 +365,8 @@ pub fn run() -> i32 {
     // O_RDWR | O_CREAT | O_TRUNC | O_APPEND | O_NOFOLLOW
     let flags = if sys.mac() { 0x70a } else { 132674 };
     let mut m = Mon { fd:-1, listen:jdwp.serve(socket), stash:MonOS.open(sys.c(debug_core.path("debug.events")),flags,384),
-        waiter:-1, seq:1, round:0, field:8, method:8, object:8, kind:8, frame:8,
-        stop:sys.c(debug_core.path("debug.stop")), root:sys.c(sys.env("BS_SESSION")), done:false };
+        waiter:-1, seq:1, round:0, spins:0, lock:lock, field:8, method:8, object:8, kind:8, frame:8,
+        stop:stop, root:root, done:false };
     if m.listen < 0 || m.stash < 0 { sys.unlock(lock); return 4; }
     let mut st = debug_core.initial();
     st.seq = 1;
@@ -335,17 +392,10 @@ pub fn run() -> i32 {
     if ready {
         let code = fork_child(&mut m,&cfg,2,-1);
         note(&mut m,code);
+        // Drop whatever the wait for the app left behind.
+        m.spins = 128;
     }
-    while !m.done { tick(&mut m,&cfg,1000); }
-    fork_child(&mut m,&cfg,6,-1);
-    note(&mut m,3);
-    if m.fd >= 0 { sys.close(m.fd); }
-    sys.close(m.listen);
-    sys.close(m.stash);
-    sys.remove(socket);
-    sys.remove(debug_core.path("debug.events"));
-    sys.unlock(lock);
-    0
+    finish_run(&mut m,&cfg)
 }
 
 // ---- worker side ---------------------------------------------------------
